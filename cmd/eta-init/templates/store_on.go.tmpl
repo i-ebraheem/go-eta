@@ -23,6 +23,16 @@ import (
 // before returning, and leave no transaction open between calls. The runner
 // never calls the store while a request is in flight, so the connection is free
 // for the rest of the application during the slow part.
+//
+// When several processes work on one table, also implement queue.Claimer:
+// Claim atomically takes a pending row nobody else holds and returns it as it is
+// now, and Release gives it back. Save then writes a row with u.Owner only while
+// the claim is still that owner's, returning queue.ErrClaimLost otherwise, keeps
+// the claim until u.ClaimUntil and releases it when that is zero.{{if .Receipt}} Due must
+// still return claimed receipts.{{end}}
+//
+// Delete or cancel a row yourself only if it is pending, unclaimed and its
+// Attempts is zero. Without a Claimer, also only while no pass is running.
 
 var errNotImplemented = errors.New("ETA store: not implemented yet, see store_on.go")
 
@@ -48,25 +58,27 @@ func (s store) Due(ctx context.Context, limit int) ([]queue.Item, error) {
 
 // ToPoll returns up to limit rows to ask ETA about, longest unchecked first:
 // the submitted ones, and any valid or cancelled ones still watched for a later
-// rejection or cancellation. How long to watch them is decided here.
+// rejection or cancellation. How long to watch them is decided here; keep a row
+// whose cancellation or rejection is requested.
 func (s store) ToPoll(ctx context.Context, limit int) ([]queue.Item, error) {
 	return nil, errNotImplemented
 }
 
 // Save writes u to row id, durably. Always write Status, Attempts, NextAttempt
 // and Errors; write Body, UUID, LongID and SubmissionUUID only when non-empty;
-// when Checked, record u.At as the time of the last check. Body must be kept
-// byte for byte (a blob, not a JSON column that reformats it).
+// when Checked, record u.At as the time of the last check, and u.Cancellation
+// and u.Rejection. Body must be kept byte for byte (a blob, not a JSON column
+// that reformats it). u.Owner and u.ClaimUntil are for a Claimer, see above.
 func (s store) Save(ctx context.Context, id string, u queue.Update) error {
 	return errNotImplemented
 }
 {{- if .Invoice}}
 
 // invoiceInput loads the business invoice behind a row. It is called only while
-// the row has no stored body, so nothing has been sent for it. IssuedAt must not
-// be in the future. When you reset a refused row to rebuild it, give it a new
-// IssuedAt, so that a lookup can tell it from the refused document. Return
-// errors as they are.
+// no send of the row can have reached ETA (Attempts is zero), so the document
+// may be built again with new details. IssuedAt must not be in the future. When
+// you reset a refused row to rebuild it, give it a new IssuedAt, so that a
+// lookup can tell it from the refused document. Return errors as they are.
 func (s store) invoiceInput(ctx context.Context, id string) (invoice.Input, error) {
 	return invoice.Input{}, errNotImplemented
 }
