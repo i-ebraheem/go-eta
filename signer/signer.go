@@ -30,8 +30,6 @@ import (
 type Signer interface {
 	// Certificate is the signing certificate (end-entity).
 	Certificate() *x509.Certificate
-	// Chain returns intermediate certificates to embed (may be empty).
-	Chain() []*x509.Certificate
 	// SignDigest signs digest, which is the output of hash. RSA keys produce a
 	// PKCS#1 v1.5 signature; ECDSA keys produce an ASN.1 (r, s) signature.
 	SignDigest(ctx context.Context, digest []byte, hash crypto.Hash) ([]byte, error)
@@ -57,6 +55,8 @@ type Config struct {
 	LocalMachine bool   `json:"local_machine"`
 	// PIN is set silently on the CNG key when non-empty, so background jobs
 	// do not show a PIN dialog. Leave empty to let the token middleware prompt.
+	// A token locks after a few wrong PINs: keep it in memory only, and clear a
+	// stored one after ErrPIN, or each restart costs one try.
 	PIN string `json:"-"`
 }
 
@@ -175,26 +175,40 @@ func Verify(cert *x509.Certificate, digest []byte, h crypto.Hash, sig []byte) er
 	}
 }
 
+// Errors of signers whose key is on a token or smart card. Test for them with
+// errors.Is.
+var (
+	// ErrPIN means the PIN was wrong, or, with a PIN supplied, that something
+	// failed which cannot be told apart from a wrong PIN. The signer that
+	// returns it never uses the key again.
+	ErrPIN = errors.New("the token did not accept the PIN")
+	// ErrPINBlocked means the token is locked. The signer that returns it never
+	// uses the key again.
+	ErrPINBlocked = errors.New("the token PIN is blocked")
+	// ErrNoToken means the token or its reader is not there.
+	ErrNoToken = errors.New("no token or smart card is available")
+	// ErrCancelled means the PIN prompt or the operation was cancelled.
+	ErrCancelled = errors.New("signing was cancelled")
+)
+
 // keySigner adapts an in-memory crypto.Signer.
 type keySigner struct {
-	key   crypto.Signer
-	cert  *x509.Certificate
-	chain []*x509.Certificate
+	key  crypto.Signer
+	cert *x509.Certificate
 }
 
 // FromKey wraps an in-memory key and certificate (used by PKCS12 and tests).
-func FromKey(key crypto.Signer, cert *x509.Certificate, chain []*x509.Certificate) (Signer, error) {
+func FromKey(key crypto.Signer, cert *x509.Certificate) (Signer, error) {
 	if key == nil || cert == nil {
 		return nil, errors.New("key and certificate are required")
 	}
 	if !publicKeysEqual(key.Public(), cert.PublicKey) {
 		return nil, errors.New("private key does not match the certificate")
 	}
-	return &keySigner{key: key, cert: cert, chain: chain}, nil
+	return &keySigner{key: key, cert: cert}, nil
 }
 
 func (k *keySigner) Certificate() *x509.Certificate { return k.cert }
-func (k *keySigner) Chain() []*x509.Certificate     { return k.chain }
 func (k *keySigner) Close() error                   { return nil }
 func (k *keySigner) SignDigest(_ context.Context, digest []byte, h crypto.Hash) ([]byte, error) {
 	return k.key.Sign(rand.Reader, digest, h)

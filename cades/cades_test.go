@@ -49,7 +49,7 @@ func testCert(t *testing.T, validFor time.Duration) (*rsa.PrivateKey, *x509.Cert
 
 func testSigner(t *testing.T) signer.Signer {
 	key, cert := testCert(t, 365*24*time.Hour)
-	s, err := signer.FromKey(key, cert, nil)
+	s, err := signer.FromKey(key, cert)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +182,12 @@ func TestVerifySDKSignedSample(t *testing.T) {
 	if !p.ContentType.Equal(oidDigestedData) {
 		t.Errorf("official content type %v", p.ContentType)
 	}
+	if !p.SignatureAlgorithm.Equal(oidRSAEncryption) {
+		t.Errorf("official signature algorithm %v", p.SignatureAlgorithm)
+	}
+	if n := len(certificates(t, der)); n != 1 {
+		t.Errorf("official sample embeds %d certificates", n)
+	}
 }
 
 func trimBOM(b []byte) []byte {
@@ -189,4 +195,76 @@ func trimBOM(b []byte) []byte {
 		return b[3:]
 	}
 	return b
+}
+
+// certificates returns what a CMS signature embeds.
+func certificates(t *testing.T, der []byte) []*x509.Certificate {
+	t.Helper()
+	var ci contentInfo
+	var sd signedData
+	if _, err := asn1.Unmarshal(der, &ci); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := asn1.Unmarshal(ci.Content.Bytes, &sd); err != nil {
+		t.Fatal(err)
+	}
+	certs, err := x509.ParseCertificates(sd.Certificates.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certs
+}
+
+// A bundle with a CA chain still signs with the signer certificate only.
+func TestSignerCertificateOnly(t *testing.T) {
+	key, cert := testCert(t, time.Hour)
+	_, ca := testCert(t, time.Hour)
+	pfx, err := pkcs12.Modern.Encode(key, cert, []*x509.Certificate{ca}, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := signer.LoadPKCS12(pfx, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := Sign(context.Background(), s, []byte("data"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if certs := certificates(t, der); len(certs) != 1 || !certs[0].Equal(cert) {
+		t.Errorf("%d certificates embedded", len(certs))
+	}
+}
+
+func TestSignatureAlgorithms(t *testing.T) {
+	s := testSigner(t)
+	data := []byte("data")
+	for _, c := range []struct {
+		want asn1.ObjectIdentifier
+		opts []Option
+	}{{oidRSAEncryption, nil}, {oidSHA256WithRSA, []Option{WithSHA256WithRSA()}}} {
+		der, err := Sign(context.Background(), s, data, time.Now(), c.opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Verify(der, data)
+		if err != nil || !p.SignatureAlgorithm.Equal(c.want) {
+			t.Fatalf("%v: %+v %v", c.want, p, err)
+		}
+		if _, err := exec.LookPath("openssl"); err != nil {
+			continue
+		}
+		dir := t.TempDir()
+		write := func(name string, b []byte) string {
+			p := filepath.Join(dir, name)
+			os.WriteFile(p, b, 0o600)
+			return p
+		}
+		out, err := exec.Command("openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", write("sig.der", der),
+			"-content", write("data.txt", data), "-purpose", "any", "-out", os.DevNull, "-CAfile",
+			write("cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}))).CombinedOutput()
+		if err != nil {
+			t.Errorf("openssl cms -verify (%v): %v\n%s", c.want, err, out)
+		}
+	}
 }

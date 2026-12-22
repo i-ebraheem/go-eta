@@ -3,7 +3,6 @@
 package signer
 
 import (
-	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rsa"
@@ -13,7 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -43,14 +42,14 @@ type bcryptPKCS1PaddingInfo struct {
 	AlgID *uint16
 }
 
-type winSigner struct {
-	mu       sync.Mutex
-	ctx      *windows.CertContext
-	key      windows.Handle
-	freeKey  bool
-	cert     *x509.Certificate
-	pinIsSet bool
-	pin      string
+// ncryptKey is the tokenKey of an NCrypt handle. tokenSigner serialises the
+// calls and decides what a failure means.
+type ncryptKey struct {
+	ctx     *windows.CertContext
+	key     windows.Handle
+	freeKey bool
+	cert    *x509.Certificate
+	silent  bool
 }
 
 // OpenWindowsStore selects a certificate by thumbprint or subject from the
@@ -72,13 +71,18 @@ func OpenWindowsStore(cfg Config) (Signer, error) {
 	err = windows.CryptAcquireCertificatePrivateKey(best, flags, nil, &key, &spec, &freeKey)
 	if err != nil {
 		windows.CertFreeCertificateContext(best)
+		var errno syscall.Errno
+		if errors.As(err, &errno) {
+			err = statusError{"CryptAcquireCertificatePrivateKey", uint32(errno)}
+		}
 		return nil, fmt.Errorf("acquire private key (is the token inserted?): %w", err)
 	}
 	if spec != windows.CERT_NCRYPT_KEY_SPEC {
 		windows.CertFreeCertificateContext(best)
 		return nil, errors.New("the certificate key is not a CNG key")
 	}
-	return &winSigner{ctx: best, key: key, freeKey: freeKey, cert: bestCert, pin: cfg.PIN}, nil
+	k := &ncryptKey{ctx: best, key: key, freeKey: freeKey, cert: bestCert, silent: cfg.PIN != ""}
+	return &tokenSigner{cert: bestCert, key: k, pin: cfg.PIN}, nil
 }
 
 // WindowsStoreCertificate returns the selected certificate without touching
@@ -158,12 +162,7 @@ func findStoreCert(cfg Config) (*windows.CertContext, *x509.Certificate, error) 
 	return best, bestCert, nil
 }
 
-func (w *winSigner) Certificate() *x509.Certificate { return w.cert }
-func (w *winSigner) Chain() []*x509.Certificate     { return nil }
-
-func (w *winSigner) Close() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+func (w *ncryptKey) close() {
 	if w.key != 0 && w.freeKey {
 		procNCryptFreeObject.Call(uintptr(w.key))
 	}
@@ -172,33 +171,23 @@ func (w *winSigner) Close() error {
 		windows.CertFreeCertificateContext(w.ctx)
 		w.ctx = nil
 	}
-	return nil
 }
 
-func (w *winSigner) setPIN() error {
-	if w.pin == "" || w.pinIsSet {
-		return nil
-	}
+func (w *ncryptKey) setPIN(value string) error {
 	prop, _ := windows.UTF16PtrFromString("SmartCardPin")
-	pin, _ := windows.UTF16FromString(w.pin)
+	pin, err := windows.UTF16FromString(value)
+	if err != nil {
+		return fmt.Errorf("set token PIN: %w", err)
+	}
 	r, _, _ := procNCryptSetProperty.Call(uintptr(w.key), uintptr(unsafe.Pointer(prop)),
 		uintptr(unsafe.Pointer(&pin[0])), uintptr(len(pin)*2), 0)
 	if r != 0 {
-		return fmt.Errorf("set token PIN: NCryptSetProperty status 0x%08X", uint32(r))
+		return statusError{"set token PIN: NCryptSetProperty", uint32(r)}
 	}
-	w.pinIsSet = true
 	return nil
 }
 
-func (w *winSigner) SignDigest(_ context.Context, digest []byte, h crypto.Hash) ([]byte, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.key == 0 {
-		return nil, errors.New("signer is closed")
-	}
-	if err := w.setPIN(); err != nil {
-		return nil, err
-	}
+func (w *ncryptKey) sign(digest []byte, h crypto.Hash) ([]byte, error) {
 	var (
 		padding unsafe.Pointer
 		flags   uintptr
@@ -213,20 +202,20 @@ func (w *winSigner) SignDigest(_ context.Context, digest []byte, h crypto.Hash) 
 		padding = unsafe.Pointer(info)
 		flags = bcryptPadPKCS1
 	}
-	if w.pin != "" {
+	if w.silent {
 		flags |= ncryptSilent
 	}
 	var size uint32
 	r, _, _ := procNCryptSignHash.Call(uintptr(w.key), uintptr(padding), uintptr(unsafe.Pointer(&digest[0])), uintptr(len(digest)),
 		0, 0, uintptr(unsafe.Pointer(&size)), flags)
 	if r != 0 {
-		return nil, fmt.Errorf("NCryptSignHash (size) status 0x%08X", uint32(r))
+		return nil, statusError{"NCryptSignHash (size)", uint32(r)}
 	}
 	sig := make([]byte, size)
 	r, _, _ = procNCryptSignHash.Call(uintptr(w.key), uintptr(padding), uintptr(unsafe.Pointer(&digest[0])), uintptr(len(digest)),
 		uintptr(unsafe.Pointer(&sig[0])), uintptr(size), uintptr(unsafe.Pointer(&size)), flags)
 	if r != 0 {
-		return nil, fmt.Errorf("NCryptSignHash status 0x%08X", uint32(r))
+		return nil, statusError{"NCryptSignHash", uint32(r)}
 	}
 	sig = sig[:size]
 	if _, ok := w.cert.PublicKey.(*ecdsa.PublicKey); ok {

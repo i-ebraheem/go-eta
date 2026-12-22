@@ -22,7 +22,7 @@ func testSigner(t *testing.T) signer.Signer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := signer.FromKey(key, cert, nil)
+	s, err := signer.FromKey(key, cert)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,20 @@ func TestSign(t *testing.T) {
 		t.Errorf("hash %s %s %v", h, signed.Hash, err)
 	}
 
+	// The algorithm switch reaches the signature.
+	other, err := invoice.Sign(ctx, s, doc, time.Now(), cades.WithSHA256WithRSA())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, value, _ = strings.Cut(string(other.Body), `"signatures":[{"signatureType":"I","value":"`)
+	value, _, _ = strings.Cut(value, `"`)
+	der, err = base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := cades.Verify(der, []byte(canonical)); err != nil || p.SignatureAlgorithm.String() != "1.2.840.113549.1.1.11" {
+		t.Fatalf("%+v %v", p, err)
+	}
 	if _, err := invoice.Sign(ctx, s, doc, time.Now().Add(48*time.Hour)); !errors.Is(err, invoice.ErrCertExpired) {
 		t.Errorf("expired: %v", err)
 	}

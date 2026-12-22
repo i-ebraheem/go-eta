@@ -38,8 +38,9 @@ func Hash(body []byte) (string, error) {
 
 // Sign marshals doc and signs it with s, replacing any signatures; doc itself
 // is not changed. Version 0.9 documents are left unsigned and s may be nil.
-// The certificate must be valid at now.
-func Sign(ctx context.Context, s signer.Signer, doc *Document, now time.Time) (Signed, error) {
+// The certificate must be valid at now; that is checked before the key is
+// used. opts change the signature, for example cades.WithSHA256WithRSA.
+func Sign(ctx context.Context, s signer.Signer, doc *Document, now time.Time, opts ...cades.Option) (Signed, error) {
 	d := *doc
 	d.Signatures = nil
 	body, err := d.Marshal()
@@ -68,7 +69,7 @@ func Sign(ctx context.Context, s signer.Signer, doc *Document, now time.Time) (S
 	if now.Before(cert.NotBefore) {
 		return Signed{}, fmt.Errorf("%w (until %s)", ErrCertNotYetValid, cert.NotBefore.Format("2006-01-02"))
 	}
-	value, err := cades.SignBase64(ctx, s, []byte(canonical), now)
+	value, err := cades.SignBase64(ctx, s, []byte(canonical), now, opts...)
 	if err != nil {
 		return Signed{}, err
 	}

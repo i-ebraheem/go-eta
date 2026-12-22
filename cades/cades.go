@@ -34,6 +34,7 @@ var (
 	oidAttrSigningCertV2    = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47}
 	oidSHA256               = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
 	oidRSAEncryption        = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
+	oidSHA256WithRSA        = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 11}
 	oidECDSAWithSHA256      = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}
 	asn1Null                = asn1.RawValue{Tag: asn1.TagNull}
 	errUnsupportedPublicKey = errors.New("unsupported public key type")
@@ -102,14 +103,30 @@ type signingCertificateV2 struct {
 	Certs []essCertIDv2
 }
 
+// Option changes what Sign writes.
+type Option func(*options)
+
+type options struct{ sha256WithRSA bool }
+
+// WithSHA256WithRSA names the signature algorithm of an RSA key
+// sha256WithRSAEncryption (1.2.840.113549.1.1.11), as ITIDA's "Digital
+// Signature Format for E-Invoice" v1.1 does. The default is rsaEncryption
+// (1.2.840.113549.1.1.1), as in ETA's signed sample. The signature itself is
+// the same.
+func WithSHA256WithRSA() Option { return func(o *options) { o.sha256WithRSA = true } }
+
 // Sign builds a detached CAdES-BES CMS SignedData over data (the
 // serialized document bytes) and returns its DER encoding.
 //
 // Signed attributes: content-type, signing-time, message-digest (SHA-256 of
 // data) and signing-certificate-v2 (SHA-256 of the signing certificate with
 // its issuer and serial). The signer signs SHA-256 of the DER SET of those
-// attributes.
-func Sign(ctx context.Context, s signer.Signer, data []byte, now time.Time) ([]byte, error) {
+// attributes. The only certificate embedded is the signer's.
+func Sign(ctx context.Context, s signer.Signer, data []byte, now time.Time, opts ...Option) ([]byte, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	cert := s.Certificate()
 	if cert == nil {
 		return nil, errors.New("signer has no certificate")
@@ -118,7 +135,7 @@ func Sign(ctx context.Context, s signer.Signer, data []byte, now time.Time) ([]b
 	certHash := sha256.Sum256(cert.Raw)
 
 	sha256Alg := algorithmIdentifier{Algorithm: oidSHA256}
-	sigAlg, err := signatureAlgorithm(cert)
+	sigAlg, err := signatureAlgorithm(cert, o)
 	if err != nil {
 		return nil, err
 	}
@@ -174,10 +191,6 @@ func Sign(ctx context.Context, s signer.Signer, data []byte, now time.Time) ([]b
 		return nil, fmt.Errorf("signature does not verify against the certificate: %w", err)
 	}
 
-	certsContent := append([]byte(nil), cert.Raw...)
-	for _, c := range s.Chain() {
-		certsContent = append(certsContent, c.Raw...)
-	}
 	version := 1
 	if !oidDigestedData.Equal(oidData) {
 		version = 3 // RFC 5652 §5.1: eContentType other than id-data
@@ -186,7 +199,7 @@ func Sign(ctx context.Context, s signer.Signer, data []byte, now time.Time) ([]b
 		Version:          version,
 		DigestAlgorithms: []algorithmIdentifier{sha256Alg},
 		EncapContentInfo: encapContentInfo{ContentType: oidDigestedData},
-		Certificates:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: certsContent},
+		Certificates:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: cert.Raw},
 		SignerInfos: []signerInfo{{
 			Version:            1,
 			SID:                issuerAndSerial{Issuer: asn1.RawValue{FullBytes: cert.RawIssuer}, Serial: cert.SerialNumber},
@@ -205,17 +218,20 @@ func Sign(ctx context.Context, s signer.Signer, data []byte, now time.Time) ([]b
 
 // SignBase64 returns the base64 (standard encoding) CMS value used in
 // the document's signatures array.
-func SignBase64(ctx context.Context, s signer.Signer, data []byte, now time.Time) (string, error) {
-	der, err := Sign(ctx, s, data, now)
+func SignBase64(ctx context.Context, s signer.Signer, data []byte, now time.Time, opts ...Option) (string, error) {
+	der, err := Sign(ctx, s, data, now, opts...)
 	if err != nil {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(der), nil
 }
 
-func signatureAlgorithm(cert *x509.Certificate) (algorithmIdentifier, error) {
+func signatureAlgorithm(cert *x509.Certificate, o options) (algorithmIdentifier, error) {
 	switch cert.PublicKey.(type) {
 	case *rsa.PublicKey:
+		if o.sha256WithRSA {
+			return algorithmIdentifier{Algorithm: oidSHA256WithRSA, Parameters: asn1Null}, nil
+		}
 		return algorithmIdentifier{Algorithm: oidRSAEncryption, Parameters: asn1Null}, nil
 	case *ecdsa.PublicKey:
 		return algorithmIdentifier{Algorithm: oidECDSAWithSHA256}, nil
@@ -225,11 +241,14 @@ func signatureAlgorithm(cert *x509.Certificate) (algorithmIdentifier, error) {
 
 // ParsedSignature is what Verify extracts from a CMS signature.
 type ParsedSignature struct {
-	Certificate   *x509.Certificate
-	ContentType   asn1.ObjectIdentifier
-	MessageDigest []byte
-	SigningTime   time.Time
-	CertHash      []byte // from signing-certificate-v2
+	Certificate *x509.Certificate
+	// SignatureAlgorithm is rsaEncryption or sha256WithRSAEncryption for an
+	// RSA key, ecdsa-with-SHA256 for an ECDSA one.
+	SignatureAlgorithm asn1.ObjectIdentifier
+	ContentType        asn1.ObjectIdentifier
+	MessageDigest      []byte
+	SigningTime        time.Time
+	CertHash           []byte // from signing-certificate-v2
 }
 
 // Verify parses a detached CMS produced by Sign, checks the
@@ -265,7 +284,20 @@ func Verify(der, data []byte) (*ParsedSignature, error) {
 	if cert == nil {
 		return nil, errors.New("signer certificate not included")
 	}
-	out := &ParsedSignature{Certificate: cert}
+	alg := si.SignatureAlgorithm.Algorithm
+	switch cert.PublicKey.(type) {
+	case *rsa.PublicKey:
+		if !alg.Equal(oidRSAEncryption) && !alg.Equal(oidSHA256WithRSA) {
+			return nil, fmt.Errorf("unsupported signature algorithm %v", alg)
+		}
+	case *ecdsa.PublicKey:
+		if !alg.Equal(oidECDSAWithSHA256) {
+			return nil, fmt.Errorf("unsupported signature algorithm %v", alg)
+		}
+	default:
+		return nil, errUnsupportedPublicKey
+	}
+	out := &ParsedSignature{Certificate: cert, SignatureAlgorithm: alg}
 	rest := si.SignedAttrs.Bytes
 	for len(rest) > 0 {
 		var a attribute
