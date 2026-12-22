@@ -1,0 +1,11 @@
+Code lists of the Egyptian Tax Authority SDK, stored byte for byte as downloaded.
+Downloaded: 2026-12-22
+
+File, SHA-256, URL
+TaxTypes.json  093d14ee6e9c4ee6a49dc78cc96ff0171fefe0d6bacc226e616315bf2a943039  https://sdk.invoicing.eta.gov.eg/files/TaxTypes.json
+NonTaxableTaxTypes.json  db496b210700d50c5ac2816402d202959984d118330fe1c4c6cfdf003c70efc3  https://sdk.invoicing.eta.gov.eg/files/NonTaxableTaxTypes.json
+TaxSubtypes.json  0264aa9c733f6e971a6b1cc81a212a7295b4b0cdc5ce632e8704fab350e579d6  https://sdk.invoicing.eta.gov.eg/files/TaxSubtypes.json
+UnitTypes.json  21faf7927ea77204529e437ff242134bc464ca23ae94fc0514fedbaeec90c772  https://sdk.invoicing.eta.gov.eg/files/UnitTypes.json
+CountryCodes.json  b42d4529cb06ab6a3018f6abde618a8aea33e2aa786395fcdf0a339da302f196  https://sdk.invoicing.eta.gov.eg/files/CountryCodes.json
+ActivityCodes.json  660dcc09b0f5017c51552be4074f9cea535589e31406385d709ee58bf3ca8f09  https://sdk.invoicing.eta.gov.eg/files/ActivityCodes.json
+CurrencyCodes.json  31ffeda1bc85636c6e00f56f06b3a82ec71f1e2739b08d864962eab37457245f  https://sdk.invoicing.eta.gov.eg/files/CurrencyCodes.json
