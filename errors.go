@@ -71,6 +71,9 @@ type APIError struct {
 	Body       string // at most the first 4 KB
 	RetryAfter time.Duration
 	Token      bool // answered by the identity service to a token request
+	// CorrelationID is ETA's correlationId response header, to quote when
+	// asking ETA about a failure.
+	CorrelationID string
 }
 
 // Error implements error.

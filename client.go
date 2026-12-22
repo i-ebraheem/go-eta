@@ -6,6 +6,8 @@ package eta
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -55,7 +57,9 @@ func (e Environment) Endpoints() (Endpoints, bool) {
 }
 
 // POSCredentials are the extra token request headers of a point of sale
-// registered for e-receipts. Not confirmed against the real ETA.
+// registered for e-receipts. Empty fields are not sent. ETA's FAQ says that
+// neither posmodelframework nor presharedkey is mandatory: leave
+// ModelFramework and PreSharedKey empty. Not confirmed against the real ETA.
 type POSCredentials struct {
 	Serial         string
 	OSVersion      string
@@ -81,8 +85,33 @@ type Options struct {
 	// SearchInterval spaces document searches, which ETA limits to about one
 	// per 2 s: 0 means 2 s, negative disables.
 	SearchInterval time.Duration
-	// Now is the clock for token expiry and Retry-After dates.
+	// Now is the clock for token expiry, Retry-After dates and ClockSkew.
 	Now func() time.Time
+	// Language is sent as Accept-Language on API calls: "en" (the default) or
+	// "ar".
+	Language string
+	// RootCAs replaces the system's trusted roots, for the test root of ETA's
+	// pre-production environment (to keep the system's roots too, start from
+	// x509.SystemCertPool). New refuses it for production and together with an
+	// HTTP client that has its own Transport.
+	RootCAs *x509.CertPool
+	// Observe, when set, is called after every API request, including a
+	// retried one, and never for the token request. It gets no headers and no
+	// credentials, and the client's secrets and token are removed from what it
+	// gets. Response bodies hold personal and tax data: protect whatever keeps
+	// them. It runs on the calling goroutine and must be safe for concurrent
+	// use.
+	Observe func(Exchange)
+}
+
+// Exchange is one API request and its answer, as given to Options.Observe.
+type Exchange struct {
+	Method        string
+	Path          string // as given to Do, with its query
+	Status        int    // 0 when no answer arrived
+	CorrelationID string // ETA's correlationId response header
+	Duration      time.Duration
+	Body          []byte // the response body; nil when it could not be read whole
 }
 
 const (
@@ -113,6 +142,8 @@ type Client struct {
 	now         func() time.Time
 
 	searchInterval time.Duration
+	language       string
+	observer       func(Exchange)
 
 	mu      sync.Mutex
 	token   string
@@ -120,6 +151,9 @@ type Client struct {
 	flight  *tokenFlight
 	slot    time.Time // start of the latest reserved API call
 	search  time.Time // start of the latest reserved search
+
+	skew      time.Duration // ETA's clock less ours
+	skewKnown bool
 }
 
 // tokenFlight is one token request that concurrent callers wait for.
@@ -154,15 +188,31 @@ func New(o Options) (*Client, error) {
 		}
 		*u = strings.TrimRight(*u, "/")
 	}
+	language := o.Language
+	switch language {
+	case "":
+		language = "en"
+	case "en", "ar":
+	default:
+		return nil, fmt.Errorf("eta: language %q: use en or ar", language)
+	}
 	hc := http.Client{Timeout: 60 * time.Second}
 	if o.HTTP != nil {
 		hc = *o.HTTP
+	}
+	if o.RootCAs != nil {
+		t, err := trusting(o, ep)
+		if err != nil {
+			return nil, err
+		}
+		hc.Transport = t
 	}
 	if hc.CheckRedirect == nil {
 		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	c := &Client{endpoints: ep, clientID: o.ClientID, secret: o.ClientSecret, http: &hc,
-		minInterval: o.MinInterval, searchInterval: o.SearchInterval, now: o.Now}
+		minInterval: o.MinInterval, searchInterval: o.SearchInterval, now: o.Now,
+		language: language, observer: o.Observe}
 	if c.searchInterval == 0 {
 		c.searchInterval = defaultSearchInterval
 	}
@@ -177,6 +227,74 @@ func New(o Options) (*Client, error) {
 		c.now = time.Now
 	}
 	return c, nil
+}
+
+// trusting builds a transport that trusts o.RootCAs only. A test root must
+// never be trusted for production, by name or by address.
+func trusting(o Options, ep Endpoints) (*http.Transport, error) {
+	production, _ := EnvProduction.Endpoints()
+	refused := o.Environment == EnvProduction
+	for _, u := range []string{ep.Identity, ep.API} {
+		for _, p := range []string{production.Identity, production.API} {
+			refused = refused || sameHost(u, p)
+		}
+	}
+	if refused {
+		return nil, errors.New("eta: RootCAs is for test environments, not production")
+	}
+	if o.HTTP != nil && o.HTTP.Transport != nil {
+		return nil, errors.New("eta: set RootCAs or an HTTP transport, not both")
+	}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("eta: RootCAs needs http.DefaultTransport to be an *http.Transport")
+	}
+	t := base.Clone()
+	t.TLSClientConfig = &tls.Config{RootCAs: o.RootCAs, MinVersion: tls.VersionTLS12}
+	return t, nil
+}
+
+func sameHost(a, b string) bool {
+	x, errA := url.Parse(a)
+	y, errB := url.Parse(b)
+	return errA == nil && errB == nil && strings.EqualFold(strings.TrimSuffix(x.Hostname(), "."), y.Hostname())
+}
+
+// ClockSkew is how far ETA's clock is ahead of Options.Now (negative: behind),
+// from the Date header of the latest answer. ok is false until one has arrived.
+// Date has whole seconds and the answer took time to arrive, so expect an
+// error of a second or more. ETA refuses documents dated in the future.
+func (c *Client) ClockSkew() (skew time.Duration, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.skew, c.skewKnown
+}
+
+func (c *Client) noteDate(resp *http.Response) {
+	date, err := http.ParseTime(resp.Header.Get("Date"))
+	if err != nil {
+		return
+	}
+	skew := date.Sub(c.now().Truncate(time.Second))
+	c.mu.Lock()
+	c.skew, c.skewKnown = skew, true
+	c.mu.Unlock()
+}
+
+// observe reports one API request. resp is nil when no answer arrived.
+func (c *Client) observe(method, path, token string, started time.Time, resp *http.Response, body []byte) {
+	if c.observer == nil {
+		return
+	}
+	x := Exchange{Method: method, Path: c.redact(path, token), Duration: time.Since(started)}
+	if resp != nil {
+		x.Status = resp.StatusCode
+		x.CorrelationID = c.redact(resp.Header.Get("correlationId"), token)
+	}
+	if body != nil {
+		x.Body = []byte(c.redact(string(body), token))
+	}
+	c.observer(x)
 }
 
 // Endpoints returns the base URLs in use.
@@ -269,6 +387,7 @@ func (c *Client) requestToken(ctx context.Context) (string, time.Time, error) {
 		return "", zero, fmt.Errorf("ETA identity service: %w", c.clean(err))
 	}
 	defer resp.Body.Close()
+	c.noteDate(resp)
 	body, err := readCapped(resp.Body, maxTokenBytes)
 	if resp.StatusCode != http.StatusOK {
 		ae := c.apiError(resp, body, "")
@@ -349,16 +468,24 @@ func (c *Client) DoRaw(ctx context.Context, method, path string, body []byte, ac
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Accept", accept)
-		req.Header.Set("Accept-Language", "en")
+		req.Header.Set("Accept-Language", c.language)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		started := time.Now()
 		resp, err := c.http.Do(req)
 		if err != nil {
+			c.observe(method, path, tok, started, nil, nil)
 			return nil, fmt.Errorf("ETA API: %w", c.clean(err))
 		}
+		c.noteDate(resp)
 		raw, readErr := readCapped(resp.Body, MaxResponseBytes)
 		resp.Body.Close()
+		whole := raw
+		if readErr != nil {
+			whole = nil // a cut body could end in half a secret
+		}
+		c.observe(method, path, tok, started, resp, whole)
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			c.dropToken(tok)
 			continue
@@ -456,7 +583,8 @@ func (c *Client) clean(err error) error {
 }
 
 func (c *Client) apiError(resp *http.Response, raw []byte, token string) *APIError {
-	ae := &APIError{Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), c.now())}
+	ae := &APIError{Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), c.now()),
+		CorrelationID: c.redact(resp.Header.Get("correlationId"), token)}
 	var env struct {
 		Error *ErrorDetail `json:"error"`
 	}
