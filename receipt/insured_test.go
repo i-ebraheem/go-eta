@@ -83,13 +83,19 @@ func TestContractorValidation(t *testing.T) {
 
 func TestBuyerThreshold(t *testing.T) {
 	in := input(line("1", "25000", exempt()))
-	build(t, in) // the default is 150,000
-	in.BuyerIDThreshold = amt("25000")
 	if got := fields(t, in); got["buyer.id"] != receipt.CodeBuyerRequired || got["buyer.name"] != receipt.CodeBuyerRequired {
 		t.Error(got)
 	}
 	in.Lines[0].UnitPrice = amt("24999.99999")
 	build(t, in)
+	// The figure of the receipt v1.2 SDK page.
+	in.BuyerIDThreshold = amt("150000")
+	in.Lines[0].UnitPrice = amt("149999.99999")
+	build(t, in)
+	in.Lines[0].UnitPrice = amt("150000")
+	if got := fields(t, in); got["buyer.id"] != receipt.CodeBuyerRequired || got["buyer.name"] != receipt.CodeBuyerRequired {
+		t.Error(got)
+	}
 	in = input(line("1", "200000", exempt()))
 	in.NoBuyerIDCheck = true
 	build(t, in)

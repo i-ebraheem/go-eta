@@ -130,7 +130,7 @@ fmt.Println(result.SubmissionUUID, len(result.RejectedDocuments))
 
 Each receipt names the previous one of the same point of sale (`PreviousUUID`), so read and store it in one transaction.
 
-For an insured sale set `Input.Contractor` to the contractor's name and amount: the beneficiary's amount is the total less it, and the payment method defaults to `CC`. Never put a patient, doctor or diagnosis in any field. A person must be identified from `Input.BuyerIDThreshold` (150,000 EGP by default, from the receipt v1.2 page; ETA's notice of August 2024 naming 25,000 EGP may cover receipts too; `NoBuyerIDCheck` turns the check off). ETA's FAQ says `posmodelframework` and `presharedkey` are not mandatory, so leave them out of `POSCredentials`.
+For an insured sale set `Input.Contractor` to the contractor's name and amount: the beneficiary's amount is the total less it, and the payment method defaults to `CC`. Never put a patient, doctor or diagnosis in any field. A person needs an ID and a name from `Input.BuyerIDThreshold` up, 25,000 EGP by default. ETA's notice of August 2024 names 25,000 EGP and the receipt v1.2 SDK page says 150,000; it is unconfirmed whether the notice covers receipts, and the default is the stricter figure. Set the threshold to 150,000 to follow the SDK page; `NoBuyerIDCheck` turns the check off. ETA's FAQ says `posmodelframework` and `presharedkey` are not mandatory, so leave them out of `POSCredentials`.
 
 `receipt.Batch` is the submission JSON for uploading in ETA's portal by hand. `receipt.SubmitDeadline` and `receipt.CorrectionDeadline` give the latest times.
 
@@ -304,7 +304,7 @@ Amounts are `eta.Amount`: fixed point with 5 decimals, rounding half away from z
 
 - The SDK does not say whether contractor and beneficiary rates are percentages or fractions: none is computed. Receipt `feesAmount` and `adjustment` are always zero, as the specification reserves them.
 - A fee (T5 to T20) given only as a rate is refused: the SDK states no formula.
-- The 25,000 EGP person threshold is from ETA's news of August 2024, not from the SDK pages.
+- The 25,000 EGP person threshold is from ETA's news of August 2024, not from the SDK pages. For receipts the v1.2 page says 150,000, and it is unconfirmed whether the news covers them.
 - Export documents do not take `purchaseOrderDescription`, `salesOrderDescription` or `proformaInvoiceNumber`, and the rules of export notes against their invoices are left to ETA.
 - Time windows (24 hours to submit a receipt, corrections, returns) are constants for you to enforce.
 - If the search index lags more than 10 minutes behind a lost submission and ETA then refuses the resent document as already received, the row ends up invalid although ETA has the document.

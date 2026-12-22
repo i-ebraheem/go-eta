@@ -17,8 +17,12 @@ const (
 	MaxReceiptsPerSubmission = 500
 	MaxSubmissionBytes       = 1_500_000 // 1.5 MB, the whole request
 	MaxLines                 = 300
-	// BuyerIDThresholdEGP is the total from which a person must be identified.
-	BuyerIDThresholdEGP = 150_000
+	// BuyerIDThresholdEGP is the total from which, equal or above, a person
+	// must be identified by default. ETA's notice of August 2024 names 25,000
+	// EGP and the receipt v1.2 SDK page says 150,000; it is unconfirmed whether
+	// the notice covers receipts. The default is the stricter figure, as
+	// identifying a buyer earlier than needed does no harm.
+	BuyerIDThresholdEGP = 25_000
 	SubmitWindow        = 24 * time.Hour       // after issuance
 	ReturnWindow        = 540 * 24 * time.Hour // after the sale
 	// A corrected receipt (referenceOldUUID) is accepted this long after

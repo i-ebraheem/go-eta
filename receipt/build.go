@@ -67,9 +67,9 @@ type Input struct {
 	// total; the buyer (the beneficiary) pays the rest.
 	Contractor *ContractorShare
 	// BuyerIDThreshold is the total in EGP from which a person must be
-	// identified. Zero means BuyerIDThresholdEGP (150,000, from the receipt
-	// v1.2 page). ETA's August 2024 notice of 25,000 EGP may also apply to
-	// receipts: set it if that is so for you.
+	// identified. Zero means BuyerIDThresholdEGP (25,000, the figure in ETA's
+	// August 2024 notice, which may or may not cover receipts). The receipt
+	// v1.2 SDK page says 150,000: set that to follow the page.
 	BuyerIDThreshold eta.Amount
 	// NoBuyerIDCheck turns that requirement off.
 	NoBuyerIDCheck bool

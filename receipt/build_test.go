@@ -147,7 +147,7 @@ func TestValidation(t *testing.T) {
 		"no lines":     {func(in *receipt.Input) { in.Lines = nil }, "lines", "out_of_range"},
 		"zero qty":     {func(in *receipt.Input) { in.Lines[0].Quantity = amt("0") }, "lines[0].quantity", "not_positive"},
 		"301 lines":    {func(in *receipt.Input) { in.Lines = slices.Repeat([]receipt.Line{one}, 301) }, "lines", "out_of_range"},
-		"big total":    {func(in *receipt.Input) { in.Lines[0].UnitPrice = amt("150000") }, "buyer.id", "buyer_required"},
+		"big total":    {func(in *receipt.Input) { in.Lines[0].UnitPrice = amt("25000") }, "buyer.id", "buyer_required"},
 		"return":       {func(in *receipt.Input) { in.Kind = receipt.Return }, "referenceUUID", "required"},
 		"RWR reason":   {func(in *receipt.Input) { in.Kind = receipt.ReturnWithoutReference }, "documentUseReason", "required"},
 		"RWR date":     {func(in *receipt.Input) { in.Kind = receipt.ReturnWithoutReference }, "salesIssuedAt", "required"},
@@ -166,7 +166,7 @@ func TestValidation(t *testing.T) {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	in := input(line("1", "150000", exempt()))
+	in := input(line("1", "25000", exempt()))
 	in.Buyer = receipt.Buyer{ID: "29001010123456", Name: "A"}
 	build(t, in)
 	in = input(one)
@@ -293,7 +293,9 @@ func TestDifferentialAgainstFloatReference(t *testing.T) {
 			eTax := exact5(new(big.Rat).Mul(eNet, new(big.Rat).Sub(eRate, big.NewRat(1, 1))))
 			exact := []*big.Rat{eUnit, eNet, eTax, new(big.Rat).Add(eNet, eTax)}
 
-			b := build(t, input(line(quantity, price, taxes)))
+			in := input(line(quantity, price, taxes))
+			in.NoBuyerIDCheck = true // the larger totals need no buyer here
+			b := build(t, in)
 			item := b.Doc.ItemData[0]
 			ours := []eta.Amount{item.UnitPrice, item.NetSale, item.TaxableItems[0].Amount, item.Total}
 			for i, o := range ours {
