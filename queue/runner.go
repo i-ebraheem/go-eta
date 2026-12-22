@@ -18,8 +18,9 @@ type Runner struct {
 	// Prepare, when set, builds and signs the body of a row that has none. An
 	// eta.FieldErrors result makes the row Invalid; any other error defers it.
 	// Configuration problems (issuer details, activity code, signer) concern
-	// every row and must not be returned as eta.FieldErrors: check them before
-	// the run, or return a plain error.
+	// every row: return them wrapped in Hold, never as eta.FieldErrors. A plain
+	// error is retried for every row, which a token with a wrong PIN does not
+	// survive.
 	Prepare func(context.Context, Item) ([]byte, error)
 	// Ordered keeps chain order (receipts): sending stops at the first row not
 	// yet due and after any deferral, so nothing overtakes.
@@ -290,6 +291,7 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 	limits := r.limits()
 	lookuper, canLookup := r.Transport.(Lookuper)
 	now := r.now()
+	held := false // Prepare reported a problem of every row
 	for i, it := range items {
 		if err := p.ctx.Err(); err != nil {
 			return nil, false, err
@@ -351,6 +353,12 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 			}
 		}
 		if len(it.Body) == 0 {
+			if held {
+				if r.Ordered {
+					return ready, false, nil
+				}
+				continue
+			}
 			body, err := []byte(nil), errors.New("the row has no body and there is no Prepare")
 			if r.Prepare != nil {
 				body, err = r.Prepare(p.ctx, it)
@@ -359,8 +367,10 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 				}
 			}
 			var fields eta.FieldErrors
+			var hold *holdError
+			held = errors.As(err, &hold)
 			switch {
-			case errors.As(err, &fields):
+			case !held && errors.As(err, &fields):
 				if err := p.invalid(it, it.Attempts, fields); err != nil {
 					return nil, false, err
 				}
@@ -369,7 +379,11 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 				return nil, false, p.ctx.Err()
 			case err != nil:
 				p.report.Failures = append(p.report.Failures, err)
-				if err2 := p.later(it, it.Attempts, positive(r.AuthDelay, 15*time.Minute), problem(CodePrepare, err)); err2 != nil {
+				code := CodePrepare
+				if held {
+					code = CodeHeld
+				}
+				if err2 := p.later(it, it.Attempts, positive(r.AuthDelay, 15*time.Minute), problem(code, err)); err2 != nil {
 					return nil, false, err2
 				}
 				if r.Ordered {

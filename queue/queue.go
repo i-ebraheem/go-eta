@@ -40,11 +40,28 @@ const (
 	CodeLookupFailed = "lookup_failed" //
 	CodeStatusFailed = "status_failed" //
 	CodePrepare      = "prepare_failed"
+	CodeHeld         = "held" // Prepare reported a problem of every row
 )
 
 // ErrNotFound is what a Lookuper returns when ETA does not have the document.
 // It is the only lookup answer that leads to sending again.
 var ErrNotFound = errors.New("eta does not have the document")
+
+// Hold marks a Prepare error that concerns every row, such as a signer that
+// cannot sign: the runner defers the row, prepares no other in that pass and
+// still sends the rows that already have a body. It never makes a row Invalid.
+// Hold(nil) is nil.
+func Hold(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &holdError{err}
+}
+
+type holdError struct{ err error }
+
+func (h *holdError) Error() string { return h.err.Error() }
+func (h *holdError) Unwrap() error { return h.err }
 
 // ErrBusy is returned by RunOnce while another pass of the Runner is running.
 var ErrBusy = errors.New("a queue pass is already running")
