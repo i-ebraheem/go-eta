@@ -17,8 +17,7 @@ func Example() {
 	ctx := context.Background()
 	client, err := eta.New(eta.Options{Environment: eta.EnvPreprod,
 		ClientID: os.Getenv("ETA_CLIENT_ID"), ClientSecret: os.Getenv("ETA_CLIENT_SECRET"),
-		POS: &eta.POSCredentials{Serial: "POS1", OSVersion: "os", ModelFramework: "1",
-			PreSharedKey: os.Getenv("ETA_PRESHARED_KEY")}})
+		POS: &eta.POSCredentials{Serial: "POS1", OSVersion: "os"}})
 	if err != nil {
 		log.Fatal(err)
 	}

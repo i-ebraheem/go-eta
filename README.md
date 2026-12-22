@@ -1,6 +1,6 @@
 # go-eta
 
-Go building blocks for the Egyptian Tax Authority (ETA): **e-invoices** (B2B invoices, credit and debit notes, version 1.0) and **e-receipts** (B2C, version 1.2).
+Go building blocks for the Egyptian Tax Authority (ETA): **e-invoices** (B2B and export invoices, credit and debit notes, version 1.0) and **e-receipts** (B2C, version 1.2).
 
 > **Status:** tested against in-process fakes and samples from the ETA SDK only. Nothing has been run against ETA pre-production or production. Read [What is unconfirmed](#what-is-unconfirmed) before relying on it.
 
@@ -20,8 +20,11 @@ go get github.com/i-ebraheem/go-eta
 | `go-eta/queue` | Submit and poll runner over rows the application stores |
 | `go-eta/signer` | PKCS#12 signer (any OS) and Windows certificate store signer |
 | `go-eta/cades` | CAdES-BES `Sign` and `Verify` |
-| `go-eta/codes` | Register and search EGS and GS1 codes |
+| `go-eta/codes` | Register, reuse and search EGS and GS1 codes |
 | `go-eta/codes/lists` | The SDK's static code lists (tax types, units, countries and so on) |
+| `go-eta/doctypes` | ETA's document types, their JSON schemas and time limits |
+| `go-eta/taxrules` | Dated VAT codings the application picks by class of supply |
+| `go-eta/messages` | Arabic and English text for error codes and ITIDA signature codes |
 | `go-eta/etatest` | Fake ETA server for tests |
 | `go-eta/cmd/eta-init` | Writes an optional-ETA seam into an application |
 
@@ -74,6 +77,16 @@ fmt.Println(result.SubmissionUUID, len(result.RejectedDocuments))
 
 `Build` computes the taxes. T1, T2 and T4 come from their rates; T3 and the fees T5 to T20 take a declared `Fixed` amount. A line needs a tax, or `NoTax` for an issuer not registered for VAT. Values your books have already rounded can be passed as `LineInput.Net` and `TaxInput.Amount`. A line discount is a `DiscountRate`, or a `DiscountAmount` when a rate cannot express it. `Input.ExtraDiscount` comes off after tax and reduces none: spread a discount that should reduce tax over the lines as `DiscountAmount`. Check the issuer settings once with `invoice.ValidateIssuer`.
 
+A person (receiver type P) needs an ID and a name from `invoice.PersonIDThresholdEGP` (25,000 EGP) up; `Input.PersonIDThreshold` changes the figure and `Input.NoPersonIDCheck` turns the check off.
+
+**Exports** are types `ei`, `ec` and `ed` (`invoice.TypeExportInvoice` and so on): a receiver of type F outside EG with an ID, name and address, `WeightUnitType` and `WeightQuantity` on every line, and a `ServiceDeliveryDate`. `Payment`, `Delivery` and `ServiceDeliveryDate` are optional on domestic documents.
+
+### Signing
+
+A signature embeds the signer's certificate only. It names its algorithm rsaEncryption, as ETA's signed sample does; `invoice.Sign(..., cades.WithSHA256WithRSA())` names it sha256WithRSAEncryption, as ITIDA's format document does.
+
+**Tokens lock after a few wrong PINs.** The Windows store signer reports `signer.ErrPIN`, `ErrPINBlocked`, `ErrNoToken` and `ErrCancelled`. With a PIN supplied, any failure that is not clearly a missing token or a cancellation counts as `ErrPIN`, and after `ErrPIN` or `ErrPINBlocked` that signer never uses the key again. Do not open another with the same PIN: keep the PIN in memory only, and clear a stored one after `ErrPIN`, or each restart costs one try.
+
 ## Quick start: a receipt
 
 Receipts are not signed. Their identity is the `uuid`, computed from their content, so they are built at the time of sale and stored.
@@ -83,8 +96,7 @@ Receipts are not signed. Their identity is the `uuid`, computed from their conte
 ctx := context.Background()
 client, err := eta.New(eta.Options{Environment: eta.EnvPreprod,
 	ClientID: os.Getenv("ETA_CLIENT_ID"), ClientSecret: os.Getenv("ETA_CLIENT_SECRET"),
-	POS: &eta.POSCredentials{Serial: "POS1", OSVersion: "os", ModelFramework: "1",
-		PreSharedKey: os.Getenv("ETA_PRESHARED_KEY")}})
+	POS: &eta.POSCredentials{Serial: "POS1", OSVersion: "os"}})
 if err != nil {
 	log.Fatal(err)
 }
@@ -118,6 +130,24 @@ fmt.Println(result.SubmissionUUID, len(result.RejectedDocuments))
 
 Each receipt names the previous one of the same point of sale (`PreviousUUID`), so read and store it in one transaction.
 
+For an insured sale set `Input.Contractor` to the contractor's name and amount: the beneficiary's amount is the total less it, and the payment method defaults to `CC`. Never put a patient, doctor or diagnosis in any field. A person must be identified from `Input.BuyerIDThreshold` (150,000 EGP by default, from the receipt v1.2 page; ETA's notice of August 2024 naming 25,000 EGP may cover receipts too; `NoBuyerIDCheck` turns the check off). ETA's FAQ says `posmodelframework` and `presharedkey` are not mandatory, so leave them out of `POSCredentials`.
+
+`receipt.Batch` is the submission JSON for uploading in ETA's portal by hand. `receipt.SubmitDeadline` and `receipt.CorrectionDeadline` give the latest times.
+
+## Client options
+
+| Option or call | Use |
+|---|---|
+| `Options.Language` | `en` (default) or `ar`, sent as `Accept-Language` |
+| `Options.RootCAs` | Trust the test root of ETA's pre-production environment; refused for production |
+| `Options.Observe` | Sees method, path, status, `correlationId`, duration and response body of each API request, never the token request, headers or credentials. Bodies hold personal data. |
+| `APIError.CorrelationID` | Quote it to ETA about a failed call |
+| `Client.ClockSkew` | How far ETA's clock is ahead of yours, once an answer has arrived |
+
+## Tax rules and messages
+
+`taxrules.Default().At(taxrules.SoapAndDetergents, soldAt)` returns the tax type, subtype and rate for that day in Cairo. Soap and detergents before 29 July 2026, and supply-and-install contracting before 18 July 2025, have no built-in rule: add yours with `Table.With`. `messages.Arabic` and `messages.English` turn an `eta.FieldError` into text for a user.
+
 ## The queue
 
 Submitting directly loses track of documents when an answer is lost. `queue.Runner` records each attempt before sending, looks a document up before sending it again, and resends the stored bytes unchanged. You call `RunOnce` on your own schedule.
@@ -127,7 +157,7 @@ pending -> submitted -> valid | invalid | rejected | cancelled
 ```
 
 - **Receipts:** set `Ordered: true`, store the built body with the row, and use `receipt.Transport`.
-- **Invoices:** use `invoice.Transport`. You may store the row without a body and give the runner a `Prepare` function that builds and signs it. Return `eta.FieldErrors` only for problems of that document; settings or signer problems must be plain errors, or every row turns invalid. `Prepare` runs only while a row has no stored body, so nothing has been sent for it; the issue time must not be in the future. When you reset a refused row to rebuild it, use a new issue time, so that a lookup can tell the two apart.
+- **Invoices:** use `invoice.Transport`. You may store the row without a body and give the runner a `Prepare` function that builds and signs it. Return `eta.FieldErrors` only for problems of that document, or every row turns invalid. Wrap problems of every row (settings, the signer, an expired certificate) in `queue.Hold`: the runner puts that row off, prepares no other in that pass and still sends the rows that have a body. A plain error is retried for every row, which a token with a wrong PIN does not survive. `Prepare` runs only while a row has no stored body, so nothing has been sent for it; the issue time must not be in the future. When you reset a refused row to rebuild it, use a new issue time, so that a lookup can tell the two apart.
 
 **Never re-marshal a stored body.** The bytes hashed are the bytes stored are the bytes sent.
 
@@ -250,7 +280,7 @@ Only ETA pre-production can settle these. For receipts, `receipt.Quirks` flips t
 | Empty `uuid` field while hashing | included | `OmitEmptyUUIDFromHash` |
 | Exempt line | sends a zero-amount T1 item | `OmitExemptTaxItem` |
 | `signatures` in the submission | sent as an empty list | `OmitSignatures` |
-| Seconds in the QR link's time | kept | `QRDropSeconds` |
+| Seconds in the QR link's time | left out, as in the SDK's example | `QRKeepSeconds` |
 | Quotes, backslashes, control characters | replaced by spaces | `KeepSpecialCharacters` |
 
 Also unconfirmed, with no switch:
@@ -258,7 +288,7 @@ Also unconfirmed, with no switch:
 - **The receipt UUID algorithm as a whole.** The UUID of the SDK's sample receipt could not be reproduced.
 - Token requests, including the point-of-sale headers.
 - How the document search matches, how soon it indexes, and how it ends a result. A lost invoice submission is resolved through it: an answer that is not clearly complete defers the row instead of resending.
-- Response shapes of the receipt and code endpoints.
+- Response shapes of the receipt, code and document type endpoints.
 - Tax bases: invoices include T3 in the T2 base (as the SDK's sample invoice does), receipts do not (as its calculation page says). T4 is taken on the net less item discounts, from the samples.
 
 ## Moving from decimal or float money
@@ -272,9 +302,10 @@ Amounts are `eta.Amount`: fixed point with 5 decimals, rounding half away from z
 
 ## Limitations
 
-- Receipt `contractor` and `beneficiary` are not supported. Receipt `feesAmount` and `adjustment` are always zero, as the specification reserves them.
+- The SDK does not say whether contractor and beneficiary rates are percentages or fractions: none is computed. Receipt `feesAmount` and `adjustment` are always zero, as the specification reserves them.
 - A fee (T5 to T20) given only as a rate is refused: the SDK states no formula.
-- ETA's threshold for identifying a person on an invoice is not set; pass `Input.PersonIDThreshold`.
+- The 25,000 EGP person threshold is from ETA's news of August 2024, not from the SDK pages.
+- Export documents do not take `purchaseOrderDescription`, `salesOrderDescription` or `proformaInvoiceNumber`, and the rules of export notes against their invoices are left to ETA.
 - Time windows (24 hours to submit a receipt, corrections, returns) are constants for you to enforce.
 - If the search index lags more than 10 minutes behind a lost submission and ETA then refuses the resent document as already received, the row ends up invalid although ETA has the document.
 - A lookup cannot tell a rebuilt invoice from the refused one if the internal ID, issuer and issue time are all the same. Use a new issue time when rebuilding.
