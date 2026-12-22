@@ -4,9 +4,7 @@ package {{.Package}}
 
 import (
 	"context"
-{{- if .Receipt}}
 	"errors"
-{{- end}}
 	"fmt"
 {{- if .Invoice}}
 	"time"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/i-ebraheem/go-eta"
 {{- if .Invoice}}
+	"github.com/i-ebraheem/go-eta/cades"
 	"github.com/i-ebraheem/go-eta/invoice"
 {{- end}}
 	"github.com/i-ebraheem/go-eta/queue"
@@ -33,7 +32,9 @@ type service struct {
 {{- if .Invoice}}
 	invoices     *queue.Runner
 	invoiceStore store
-	signer       signer.Signer // opened on first use
+	openSigner   func(signer.Config) (signer.Signer, error) // signer.Open, or a test's
+	signer       signer.Signer                              // opened on first use
+	pinFailure   error                                      // set once; the signer is never opened again
 {{- end}}
 {{- if .Receipt}}
 	receipts *queue.Runner
@@ -63,6 +64,7 @@ func New(cfg Config, deps Deps) (Service, error) {
 		return nil, fmt.Errorf("invoice settings: %w", err)
 	}
 	s.invoiceStore = store{deps: deps, kind: "invoice"}
+	s.openSigner = signer.Open
 	s.invoices = &queue.Runner{Store: s.invoiceStore, Transport: invoice.Transport{Client: invoiceClient}, Prepare: s.prepareInvoice}
 {{- end}}
 {{- if .Receipt}}
@@ -100,6 +102,11 @@ func report(r queue.Report) Report {
 	}
 	for _, err := range r.Failures {
 		out.Failures = append(out.Failures, err.Error())
+{{- if .Invoice}}
+		if problem := signerProblem(err); problem != "" {
+			out.Signer = problem
+		}
+{{- end}}
 	}
 	return out
 }
@@ -111,34 +118,75 @@ func (s *service) RunInvoices(ctx context.Context) (Report, error) {
 }
 
 // prepareInvoice builds and signs a row that has no body yet. Returning
-// eta.FieldErrors marks the row invalid, so settings problems are returned as
-// plain errors, which only put the row off.
+// eta.FieldErrors marks the row invalid. Problems of every row, the settings and
+// the signer, are wrapped in queue.Hold: the row is put off and no other is
+// built in this pass, so a missing token is asked for once, not once per row.
+//
+// A token locks after a few wrong PINs. After signer.ErrPIN or ErrPINBlocked the
+// signer is not opened again: save the settings and call New to try another PIN.
 func (s *service) prepareInvoice(ctx context.Context, item queue.Item) ([]byte, error) {
 	input, err := s.invoiceStore.invoiceInput(ctx, item.ID)
 	if err != nil {
 		return nil, err
 	}
 	if err := invoice.ValidateIssuer(input.Issuer, input.ActivityCode); err != nil {
-		return nil, fmt.Errorf("issuer settings: %v", err) // %v: not the row's fault
+		return nil, queue.Hold(fmt.Errorf("issuer settings: %v", err)) // %v: not the row's fault
 	}
 	document, err := invoice.Build(input)
 	if err != nil {
 		return nil, err
 	}
-	if s.signer == nil && document.DocumentTypeVersion != invoice.Version09 {
-		c := s.config.Invoice
-		s.signer, err = signer.Open(signer.Config{Kind: c.SignerKind, PFXPath: c.PFXPath, Password: c.PFXPassword,
-			Thumbprint: c.Thumbprint, PIN: c.PIN})
-		if err != nil {
-			return nil, fmt.Errorf("signer: %w", err)
+	c := s.config.Invoice
+	if document.DocumentTypeVersion != invoice.Version09 {
+		if s.pinFailure != nil {
+			return nil, queue.Hold(s.pinFailure)
+		}
+		if s.signer == nil {
+			opened, err := s.openSigner(signer.Config{Kind: c.SignerKind, PFXPath: c.PFXPath, Password: c.PFXPassword,
+				Thumbprint: c.Thumbprint, PIN: c.PIN})
+			if err != nil {
+				return nil, s.hold(fmt.Errorf("signer: %w", err))
+			}
+			s.signer = opened
 		}
 	}
-	signed, err := invoice.Sign(ctx, s.signer, document, time.Now())
+	var options []cades.Option
+	if c.SHA256WithRSA {
+		options = append(options, cades.WithSHA256WithRSA())
+	}
+	// An expired certificate is refused before the key is used.
+	signed, err := invoice.Sign(ctx, s.signer, document, time.Now(), options...)
 	if err != nil {
-		_ = s.Close() // reopen next time: a token may have been removed
-		return nil, err
+		return nil, s.hold(err)
 	}
 	return signed.Body, nil
+}
+
+// hold closes the signer, to reopen it in a later pass (a token may have been
+// removed), unless its PIN failed: then it stays closed.
+func (s *service) hold(err error) error {
+	if errors.Is(err, signer.ErrPIN) || errors.Is(err, signer.ErrPINBlocked) {
+		s.pinFailure = err
+	}
+	_ = s.Close()
+	return queue.Hold(err)
+}
+
+// signerProblem names a signing failure for port.go's Report.
+func signerProblem(err error) string {
+	switch {
+	case errors.Is(err, signer.ErrPIN):
+		return SignerPIN
+	case errors.Is(err, signer.ErrPINBlocked):
+		return SignerPINBlocked
+	case errors.Is(err, signer.ErrNoToken):
+		return SignerNoToken
+	case errors.Is(err, signer.ErrCancelled):
+		return SignerCancelled
+	case errors.Is(err, invoice.ErrCertExpired):
+		return SignerExpired
+	}
+	return ""
 }
 {{- end}}
 {{- if .Receipt}}

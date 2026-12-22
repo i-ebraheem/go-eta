@@ -1,0 +1,49 @@
+//go:build !noeta
+
+package taxauthority
+
+import (
+	"context"
+	"time"
+
+	"github.com/i-ebraheem/go-eta"
+	"github.com/i-ebraheem/go-eta/invoice"
+	"github.com/i-ebraheem/go-eta/queue"
+)
+
+// rows stands in for the application's table.
+var rows []*queue.Item
+
+type store struct {
+	deps Deps
+	kind string
+}
+
+func (store) Due(_ context.Context, limit int) (out []queue.Item, _ error) {
+	for _, r := range rows {
+		if r.Status == queue.Pending && !r.NextAttempt.After(time.Now()) && len(out) < limit {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}
+
+func (store) ToPoll(context.Context, int) ([]queue.Item, error) { return nil, nil }
+
+func (store) Save(_ context.Context, id string, u queue.Update) error {
+	for _, r := range rows {
+		if r.ID == id {
+			r.Status, r.Attempts, r.NextAttempt = u.Status, u.Attempts, u.NextAttempt
+		}
+	}
+	return nil
+}
+
+func (store) invoiceInput(_ context.Context, id string) (invoice.Input, error) {
+	party := invoice.Party{Type: "B", ID: "113317713", Name: "Issuer", Address: invoice.PartyAddress{
+		BranchID: "0", Country: "EG", Governate: "Cairo", RegionCity: "Nasr City", Street: "Street", BuildingNumber: "1"}}
+	return invoice.Input{Type: invoice.TypeInvoice, IssuedAt: time.Now().Add(-time.Hour), ActivityCode: "4772",
+		InternalID: id, Issuer: party, Receiver: invoice.Party{Type: "P"},
+		Lines: []invoice.LineInput{{Description: "d", ItemType: "EGS", ItemCode: "c", UnitType: "EA",
+			Quantity: eta.AmountFromInt(1), UnitPrice: eta.AmountFromInt(1), NoTax: true}}}, nil
+}

@@ -212,7 +212,27 @@ func TestGeneratedCode(t *testing.T) {
 				}
 				goCommand(t, dir, runtime.GOOS, "test", "-count=1", "-tags", tags, "./...")
 			}
+			if kind != "receipt" {
+				pinTest(t, filepath.Join(dir, "internal/taxauthority"))
+				goCommand(t, dir, runtime.GOOS, "test", "-count=1", "./...")
+			}
 		})
+	}
+}
+
+// pinTest replaces the unfinished store with one in memory and adds tests of
+// what signer problems cost.
+func pinTest(t *testing.T, pkg string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(pkg, "service_test.go")); err != nil {
+		t.Fatal(err)
+	}
+	for from, to := range map[string]string{"pin_store.go.txt": "store_on.go", "pin_test.go.txt": "pin_test.go"} {
+		content, err := os.ReadFile(filepath.Join("testdata", from))
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(pkg, to), string(content))
 	}
 }
 

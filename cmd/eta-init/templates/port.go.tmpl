@@ -55,8 +55,26 @@ type InvoiceConfig struct {
 
 	SignerKind           string // "pkcs12" or "windows_store"
 	PFXPath, PFXPassword string
-	Thumbprint, PIN      string // Windows store
+	Thumbprint           string // Windows store
+	// PIN of the token (Windows store); empty lets Windows prompt for it. A
+	// token locks after a few wrong PINs, and a new Service tries its PIN once:
+	// keep the PIN in memory only, and clear a stored one after a Report whose
+	// Signer is SignerPIN or SignerPINBlocked, or each restart costs one try.
+	PIN string
+	// SHA256WithRSA names the signature algorithm sha256WithRSAEncryption
+	// instead of rsaEncryption, the one of ETA's signed sample.
+	SHA256WithRSA bool
 }
+
+// Values of Report.Signer. After SignerPIN and SignerPINBlocked the service
+// signs no more: call New with new settings.
+const (
+	SignerPIN        = "pin"         // wrong, or possibly wrong
+	SignerPINBlocked = "pin_blocked" // the token is locked
+	SignerNoToken    = "no_token"
+	SignerCancelled  = "cancelled" // the PIN prompt was cancelled
+	SignerExpired    = "certificate_expired"
+)
 {{- end}}
 {{- if .Receipt}}
 
@@ -64,7 +82,9 @@ type InvoiceConfig struct {
 type ReceiptConfig struct {
 	ClientID, ClientSecret string
 
-	POSSerial, POSOSVersion, POSModelFramework, PreSharedKey string
+	POSSerial, POSOSVersion string
+	// ETA's FAQ says neither of these is mandatory: leave them empty.
+	POSModelFramework, PreSharedKey string
 }
 {{- end}}
 
@@ -93,6 +113,10 @@ type Report struct {
 	Sent, Polled, Deferred int
 	Changes                []Change
 	Failures               []string
+{{- if .Invoice}}
+	// Signer names a known signer problem behind a failure, to tell the user.
+	Signer string
+{{- end}}
 }
 
 // Change is a row's status change.
