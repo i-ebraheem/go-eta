@@ -29,11 +29,22 @@ const (
 // Input is what an application knows about a document. Money is in Currency
 // unless stated otherwise.
 type Input struct {
-	Type         string // TypeInvoice, TypeCreditNote or TypeDebitNote
+	// Type is TypeInvoice, TypeCreditNote, TypeDebitNote or an export type.
+	// An export has a foreign receiver (type F, with id, name and an address
+	// outside EG), an issuer in EG, weights on every line and a
+	// ServiceDeliveryDate.
+	Type         string
 	Version      string // "" means Version10
 	IssuedAt     time.Time
 	ActivityCode string
 	InternalID   string
+	// ServiceDeliveryDate is the day, as yyyy-MM-dd in Cairo time, the goods
+	// or service were or will be delivered. Required on exports. An export note
+	// repeats that of the invoice it refers to.
+	ServiceDeliveryDate string
+	// Payment and Delivery are optional; an empty one is left out.
+	Payment  *Payment
+	Delivery *Delivery
 	// Issuer needs a branch ID. Receiver.Address.BranchID is not sent.
 	Issuer, Receiver Party
 	// References are the ETA UUIDs a credit or debit note refers to.
@@ -47,11 +58,17 @@ type Input struct {
 	// tax, so it does not reduce any tax. For a discount that should, give each
 	// line its share of it, before tax, as LineInput.DiscountAmount.
 	ExtraDiscount eta.Amount
-	// PersonIDThreshold, when above zero, is the total in EGP from which a
-	// person (receiver type P) needs an ID and a name. ETA's threshold for
-	// invoices is not documented here, so there is no default.
+	// PersonIDThreshold is the total in EGP from which a person (receiver type
+	// P) needs an ID and a name. Zero means PersonIDThresholdEGP.
 	PersonIDThreshold eta.Amount
+	// NoPersonIDCheck turns that requirement off.
+	NoPersonIDCheck bool
 }
+
+// PersonIDThresholdEGP is the total from which, equal or above, ETA wants a
+// person identified: 25,000 EGP for documents issued from 1 August 2024,
+// according to ETA's news of that time.
+const PersonIDThresholdEGP = 25000
 
 // LineInput is one line.
 type LineInput struct {
@@ -60,9 +77,13 @@ type LineInput struct {
 	ItemCode     string
 	UnitType     string
 	InternalCode string
-	Quantity     eta.Amount
-	UnitPrice    eta.Amount
-	DiscountRate eta.Amount // percent
+	// WeightUnitType (a unit code, e.g. KGM) and WeightQuantity are required on
+	// export lines and refused on domestic ones.
+	WeightUnitType string
+	WeightQuantity eta.Amount
+	Quantity       eta.Amount
+	UnitPrice      eta.Amount
+	DiscountRate   eta.Amount // percent
 	// DiscountAmount, when set, is the line's discount before tax in the
 	// document currency, for amounts a rate cannot express. It excludes a
 	// DiscountRate and is at most Quantity times UnitPrice.
@@ -185,14 +206,53 @@ func (c *checker) receiver(issuer, receiver Party) {
 	}
 }
 
+// export checks what only export documents require.
+func (c *checker) export(issuer, receiver Party) {
+	if issuer.Address.Country != "EG" {
+		c.add("issuer.address.country", CodeInvalid, "the issuer of an export is in EG")
+	}
+	if receiver.Type != "F" {
+		c.add("receiver.type", CodeInvalid, "the receiver of an export is a foreigner (F)")
+		return
+	}
+	if receiver.Address.Country == "EG" {
+		c.add("receiver.address.country", CodeInvalid, "the receiver of an export is outside EG")
+	}
+}
+
+// delivery returns a copy of d to send, or nil when there is nothing in it.
+func (c *checker) delivery(d *Delivery) *Delivery {
+	if d == nil || *d == (Delivery{}) {
+		return nil
+	}
+	out := *d
+	out.CountryOfOrigin = strings.ToUpper(out.CountryOfOrigin)
+	if out.CountryOfOrigin != "" && len(out.CountryOfOrigin) != 2 {
+		c.add("delivery.countryOfOrigin", CodeInvalid, "use a two-letter ISO country code")
+	}
+	weight := func(field string, w *eta.Amount) *eta.Amount {
+		if w == nil {
+			return nil
+		}
+		c.nonNegative(field, *w)
+		v := *w
+		return &v
+	}
+	out.GrossWeight = weight("delivery.grossWeight", d.GrossWeight)
+	out.NetWeight = weight("delivery.netWeight", d.NetWeight)
+	return &out
+}
+
 // Build makes an unsigned document. All amounts in it are EGP, rounded to 5
 // decimals half away from zero. It returns every problem found as
 // eta.FieldErrors. IssuedAt is used as given (in UTC, to the second); ETA
 // refuses times in the future, so allow for clock skew.
 func Build(in Input) (*Document, error) {
 	c := &checker{}
-	if !slices.Contains([]string{TypeInvoice, TypeCreditNote, TypeDebitNote}, in.Type) {
-		c.add("type", CodeInvalid, "must be I, C or D")
+	export := slices.Contains([]string{TypeExportInvoice, TypeExportCreditNote, TypeExportDebitNote}, in.Type)
+	note := slices.Contains([]string{TypeCreditNote, TypeDebitNote, TypeExportCreditNote, TypeExportDebitNote}, in.Type)
+	if !export && !slices.Contains([]string{TypeInvoice, TypeCreditNote, TypeDebitNote}, in.Type) {
+		c.add("type", CodeInvalid, "must be I, C, D, ei, ec or ed")
 	}
 	version := in.Version
 	if version == "" {
@@ -213,6 +273,15 @@ func Build(in Input) (*Document, error) {
 	issuer.ID, receiver.ID = strings.TrimSpace(issuer.ID), strings.TrimSpace(receiver.ID)
 	c.issuer(issuer, in.ActivityCode)
 	c.receiver(issuer, receiver)
+	if export {
+		c.export(issuer, receiver)
+		c.required("serviceDeliveryDate", in.ServiceDeliveryDate)
+	}
+	if in.ServiceDeliveryDate != "" {
+		if _, err := time.Parse(time.DateOnly, in.ServiceDeliveryDate); err != nil {
+			c.add("serviceDeliveryDate", CodeInvalid, "use yyyy-MM-dd")
+		}
+	}
 
 	doc := &Document{
 		Issuer: issuer, Receiver: receiver,
@@ -220,9 +289,14 @@ func Build(in Input) (*Document, error) {
 		DateTimeIssued:       in.IssuedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		TaxpayerActivityCode: in.ActivityCode, InternalID: in.InternalID,
 		PurchaseOrderReference: in.PurchaseOrderReference, SalesOrderReference: in.SalesOrderReference,
+		ServiceDeliveryDate: in.ServiceDeliveryDate, Delivery: c.delivery(in.Delivery),
 		TaxTotals: []TaxTotal{},
 	}
-	if in.Type == TypeCreditNote || in.Type == TypeDebitNote {
+	if in.Payment != nil && *in.Payment != (Payment{}) {
+		payment := *in.Payment
+		doc.Payment = &payment
+	}
+	if note {
 		doc.References = slices.Clone(in.References)
 		if len(in.References) == 0 || slices.Contains(in.References, "") {
 			c.add("references", CodeRequired, "the original document must be accepted by ETA first")
@@ -264,6 +338,15 @@ func Build(in Input) (*Document, error) {
 		}
 		c.required(key+".itemCode", l.ItemCode)
 		c.required(key+".unitType", l.UnitType)
+		switch {
+		case export:
+			c.required(key+".weightUnitType", l.WeightUnitType)
+			if !l.WeightQuantity.Valid() || l.WeightQuantity.Sign() <= 0 {
+				c.add(key+".weightQuantity", CodeNotPositive, "must be greater than zero")
+			}
+		case l.WeightUnitType != "" || !l.WeightQuantity.IsZero():
+			c.add(key+".weightUnitType", CodeNotAllowed, "only export lines have weights")
+		}
 		if !l.Quantity.Valid() || l.Quantity.Sign() <= 0 {
 			c.add(key+".quantity", CodeNotPositive, "must be greater than zero")
 		}
@@ -349,6 +432,10 @@ func Build(in Input) (*Document, error) {
 			UnitValue:    UnitValue{CurrencySold: currency, AmountEGP: price},
 			TaxableItems: []TaxableItem{},
 		}
+		if export {
+			w := l.WeightQuantity
+			line.WeightUnitType, line.WeightQuantity = l.WeightUnitType, &w
+		}
 		if foreign {
 			sold, r := l.UnitPrice, rate
 			line.UnitValue.AmountSold, line.UnitValue.CurrencyExchangeRate = &sold, &r
@@ -394,7 +481,14 @@ func Build(in Input) (*Document, error) {
 	case doc.TotalAmount.Sign() < 0:
 		c.add("extraDiscount", CodeOutOfRange, "must not exceed the total")
 	}
-	if t := in.PersonIDThreshold; receiver.Type == "P" && t.Sign() > 0 && doc.TotalAmount.Valid() && doc.TotalAmount.Cmp(t) >= 0 {
+	threshold := in.PersonIDThreshold
+	if threshold.IsZero() {
+		threshold = eta.AmountFromInt(PersonIDThresholdEGP)
+	}
+	switch {
+	case !threshold.Valid() || threshold.Sign() < 0:
+		c.add("personIDThreshold", CodeNegative, "must not be negative; set NoPersonIDCheck to turn the check off")
+	case !in.NoPersonIDCheck && receiver.Type == "P" && doc.TotalAmount.Valid() && doc.TotalAmount.Cmp(threshold) >= 0:
 		c.required("receiver.id", receiver.ID)
 		c.required("receiver.name", receiver.Name)
 	}

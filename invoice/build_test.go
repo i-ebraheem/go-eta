@@ -247,14 +247,38 @@ func TestBuildValueDifferenceItemsDiscountAndFees(t *testing.T) {
 }
 
 func TestPersonIDThreshold(t *testing.T) {
-	in := testInput()
-	in.Receiver = invoice.Party{Type: "P"}
-	if _, err := invoice.Build(in); err != nil {
+	missing := map[string]string{"receiver.id": "required", "receiver.name": "required"}
+	build := func(price string, change func(*invoice.Input)) error {
+		in := testInput()
+		in.Receiver, in.ExtraDiscount = invoice.Party{Type: "P"}, eta.Amount{}
+		in.Lines = []invoice.LineInput{{Description: "d", ItemType: "EGS", ItemCode: "c", UnitType: "EA",
+			Quantity: amt("1"), UnitPrice: amt(price), NoTax: true}}
+		if change != nil {
+			change(&in)
+		}
+		_, err := invoice.Build(in)
+		return err
+	}
+	if invoice.PersonIDThresholdEGP != 25000 {
+		t.Fatal(invoice.PersonIDThresholdEGP)
+	}
+	if err := build("24999.99999", nil); err != nil {
 		t.Fatal(err)
 	}
-	in.PersonIDThreshold = amt("1000")
-	_, err := invoice.Build(in)
-	wantCodes(t, err, map[string]string{"receiver.id": "required", "receiver.name": "required"})
+	wantCodes(t, build("25000", nil), missing)
+	named := func(in *invoice.Input) { in.Receiver.ID, in.Receiver.Name = "29001011234567", "Person" }
+	if err := build("25000", named); err != nil {
+		t.Fatal(err)
+	}
+	wantCodes(t, build("1000", func(in *invoice.Input) { in.PersonIDThreshold = amt("1000") }), missing)
+	if err := build("25000", func(in *invoice.Input) { in.PersonIDThreshold = amt("50000") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := build("1000000", func(in *invoice.Input) { in.NoPersonIDCheck = true }); err != nil {
+		t.Fatal(err)
+	}
+	wantCodes(t, build("1", func(in *invoice.Input) { in.PersonIDThreshold = amt("-1") }),
+		map[string]string{"personIDThreshold": "negative"})
 }
 
 func TestValidateIssuer(t *testing.T) {
