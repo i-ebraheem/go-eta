@@ -1,0 +1,282 @@
+# go-eta
+
+Go building blocks for the Egyptian Tax Authority (ETA): **e-invoices** (B2B invoices, credit and debit notes, version 1.0) and **e-receipts** (B2C, version 1.2).
+
+> **Status:** tested against in-process fakes and samples from the ETA SDK only. Nothing has been run against ETA pre-production or production. Read [What is unconfirmed](#what-is-unconfirmed) before relying on it.
+
+It covers building and validating documents, canonical serialization, CAdES-BES signing of invoices (`.pfx` file, or the Windows certificate store and USB tokens), receipt UUIDs and QR text, submission and status calls, EGS code management, a submit-and-poll queue over your own tables, and a fake ETA for your tests.
+
+It owns no tables, opens no transactions, reads no settings, logs nothing and runs no background work of its own. CGO is not needed.
+
+```
+go get github.com/i-ebraheem/go-eta
+```
+
+| Package | Contents |
+|---|---|
+| `go-eta` (`eta`) | Environments, `Amount`, `Serialize`, the authenticated `Client`, `APIError`, `FieldErrors` |
+| `go-eta/invoice` | Invoice types, `Build`, `Sign`, API calls, queue `Transport` |
+| `go-eta/receipt` | Receipt types, `Build`, `UUID`, `QR`, `Quirks`, API calls, queue `Transport` |
+| `go-eta/queue` | Submit and poll runner over rows the application stores |
+| `go-eta/signer` | PKCS#12 signer (any OS) and Windows certificate store signer |
+| `go-eta/cades` | CAdES-BES `Sign` and `Verify` |
+| `go-eta/codes` | Register and search EGS and GS1 codes |
+| `go-eta/codes/lists` | The SDK's static code lists (tax types, units, countries and so on) |
+| `go-eta/etatest` | Fake ETA server for tests |
+| `go-eta/cmd/eta-init` | Writes an optional-ETA seam into an application |
+
+An application that imports only `receipt` and `queue` links no signing or PKCS#12 code.
+
+## Quick start: an invoice
+
+<!-- from: invoice/example_test.go -->
+```go
+ctx := context.Background()
+client, err := eta.New(eta.Options{Environment: eta.EnvPreprod,
+	ClientID: os.Getenv("ETA_CLIENT_ID"), ClientSecret: os.Getenv("ETA_CLIENT_SECRET")})
+if err != nil {
+	log.Fatal(err)
+}
+
+address := invoice.PartyAddress{BranchID: "0", Country: "EG", Governate: "Cairo",
+	RegionCity: "Nasr City", Street: "Street", BuildingNumber: "1"}
+doc, err := invoice.Build(invoice.Input{
+	Type: invoice.TypeInvoice, IssuedAt: time.Now().Add(-time.Minute),
+	ActivityCode: "4620", InternalID: "INV-1",
+	Issuer:   invoice.Party{Type: "B", ID: "113317713", Name: "Issuer Co", Address: address},
+	Receiver: invoice.Party{Type: "B", ID: "200300400", Name: "Receiver Co", Address: address},
+	Lines: []invoice.LineInput{{
+		Description: "Steel sheet", ItemType: "EGS", ItemCode: "EG-113317713-SH1", UnitType: "KGM",
+		Quantity: eta.MustAmount("10"), UnitPrice: eta.MustAmount("45.50"),
+		Taxes: []invoice.TaxInput{{Type: "T1", SubType: "V009", Rate: eta.MustAmount("14")}},
+	}},
+})
+if err != nil {
+	log.Fatal(err) // eta.FieldErrors: every problem at once
+}
+
+seal, err := signer.OpenPKCS12File("seal.pfx", os.Getenv("ETA_PFX_PASSWORD"))
+if err != nil {
+	log.Fatal(err)
+}
+defer seal.Close()
+signed, err := invoice.Sign(ctx, seal, doc, time.Now())
+if err != nil {
+	log.Fatal(err)
+}
+// signed.Body is what to store and send, byte for byte.
+result, err := invoice.Submit(ctx, client, [][]byte{signed.Body})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(result.SubmissionUUID, len(result.RejectedDocuments))
+```
+
+`Build` computes the taxes. T1, T2 and T4 come from their rates; T3 and the fees T5 to T20 take a declared `Fixed` amount. A line needs a tax, or `NoTax` for an issuer not registered for VAT. Values your books have already rounded can be passed as `LineInput.Net` and `TaxInput.Amount`. A line discount is a `DiscountRate`, or a `DiscountAmount` when a rate cannot express it. `Input.ExtraDiscount` comes off after tax and reduces none: spread a discount that should reduce tax over the lines as `DiscountAmount`. Check the issuer settings once with `invoice.ValidateIssuer`.
+
+## Quick start: a receipt
+
+Receipts are not signed. Their identity is the `uuid`, computed from their content, so they are built at the time of sale and stored.
+
+<!-- from: receipt/example_test.go -->
+```go
+ctx := context.Background()
+client, err := eta.New(eta.Options{Environment: eta.EnvPreprod,
+	ClientID: os.Getenv("ETA_CLIENT_ID"), ClientSecret: os.Getenv("ETA_CLIENT_SECRET"),
+	POS: &eta.POSCredentials{Serial: "POS1", OSVersion: "os", ModelFramework: "1",
+		PreSharedKey: os.Getenv("ETA_PRESHARED_KEY")}})
+if err != nil {
+	log.Fatal(err)
+}
+
+issued := time.Now()
+built, err := receipt.Build(receipt.Input{
+	Kind: receipt.Sale, Number: "R-1", IssuedAt: issued,
+	PreviousUUID: "", // this point of sale's previous receipt
+	Seller: receipt.Seller{RIN: "113317713", CompanyTradeName: "Shop", BranchCode: "0",
+		DeviceSerialNumber: "POS1", ActivityCode: "4772",
+		BranchAddress: receipt.Address{Country: "EG", Governate: "Cairo", RegionCity: "Nasr City",
+			Street: "Street", BuildingNumber: "1"}},
+	Lines: []receipt.Line{{
+		InternalCode: "P1", Description: "Item", ItemType: "EGS", ItemCode: "EG-113317713-P1", UnitType: "EA",
+		Quantity: eta.MustAmount("3"), UnitPrice: eta.MustAmount("11.40"), TaxInclusive: true,
+		Taxes: []receipt.Tax{{Type: "T1", SubType: "V009", Rate: eta.MustAmount("14")}},
+	}},
+})
+if err != nil {
+	log.Fatal(err) // eta.FieldErrors
+}
+// Store built.Body and built.UUID with the sale, then print the receipt.
+fmt.Println(receipt.QR(client.Endpoints().Portal, built.UUID, issued, built.Total, "113317713", receipt.Quirks{}))
+
+result, err := receipt.Submit(ctx, client, [][]byte{built.Body}, receipt.Quirks{})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(result.SubmissionUUID, len(result.RejectedDocuments))
+```
+
+Each receipt names the previous one of the same point of sale (`PreviousUUID`), so read and store it in one transaction.
+
+## The queue
+
+Submitting directly loses track of documents when an answer is lost. `queue.Runner` records each attempt before sending, looks a document up before sending it again, and resends the stored bytes unchanged. You call `RunOnce` on your own schedule.
+
+```
+pending -> submitted -> valid | invalid | rejected | cancelled
+```
+
+- **Receipts:** set `Ordered: true`, store the built body with the row, and use `receipt.Transport`.
+- **Invoices:** use `invoice.Transport`. You may store the row without a body and give the runner a `Prepare` function that builds and signs it. Return `eta.FieldErrors` only for problems of that document; settings or signer problems must be plain errors, or every row turns invalid. `Prepare` runs only while a row has no stored body, so nothing has been sent for it; the issue time must not be in the future. When you reset a refused row to rebuild it, use a new issue time, so that a lookup can tell the two apart.
+
+**Never re-marshal a stored body.** The bytes hashed are the bytes stored are the bytes sent.
+
+### Writing a Store
+
+You implement three methods over your own table. You insert the rows yourself, in the transaction that records the sale or invoice.
+
+| Method | Return or write |
+|---|---|
+| `Due` | Pending rows, oldest first. Ordered mode: include rows not yet due, in chain order. Otherwise leave them out. |
+| `ToPoll` | Submitted rows, plus valid or cancelled ones you still watch, longest unchecked first. |
+| `Save` | Always `Status`, `Attempts`, `NextAttempt`, `Errors`. `Body`, `UUID`, `LongID`, `SubmissionUUID` only when non-empty. It must be durable on return. |
+
+`Body` must come back byte for byte: use a blob, not a JSON column that reformats it. One `Runner` keeps its own passes apart, but nothing stops a second runner or process over the same rows: run only one.
+
+**With an ORM (such as GORM):** update named columns or a map in `Save`, because struct updates often skip zero values (`Attempts` 0, a zero `NextAttempt`, no errors). Do not call `RunOnce` inside a transaction.
+
+**With `database/sql` on a single connection** (usual with SQLite): close each `Rows` before returning and leave no transaction open between calls. The runner never calls the store while an HTTP request is in flight.
+
+<!-- from: queue/example_test.go -->
+```go
+// sqlStore is a queue.Store over one table with database/sql. It works with a
+// pool of one connection: every method finishes its statement before returning.
+//
+//	CREATE TABLE eta_rows (
+//	  id TEXT PRIMARY KEY, seq INTEGER NOT NULL, status TEXT NOT NULL,
+//	  body BLOB, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL,
+//	  uuid TEXT NOT NULL, long_id TEXT NOT NULL, submission_uuid TEXT NOT NULL,
+//	  errors TEXT NOT NULL, checked_at INTEGER NOT NULL)
+type sqlStore struct{ db *sql.DB }
+
+const columns = `id, status, body, attempts, next_attempt, uuid, long_id, submission_uuid`
+
+func millis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func (s sqlStore) rows(ctx context.Context, query string, args ...any) ([]queue.Item, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []queue.Item
+	for rows.Next() {
+		var it queue.Item
+		var next int64
+		if err := rows.Scan(&it.ID, &it.Status, &it.Body, &it.Attempts, &next, &it.UUID, &it.LongID, &it.SubmissionUUID); err != nil {
+			return nil, err
+		}
+		if next != 0 {
+			it.NextAttempt = time.UnixMilli(next)
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// Due is for receipts (queue.Runner.Ordered): rows not yet due are included, in
+// chain order. For invoices add "AND next_attempt <= ?".
+func (s sqlStore) Due(ctx context.Context, limit int) ([]queue.Item, error) {
+	return s.rows(ctx, `SELECT `+columns+` FROM eta_rows WHERE status = 'pending' ORDER BY seq LIMIT ?`, limit)
+}
+
+// ToPoll also watches valid rows for three days, in case ETA rejects them.
+func (s sqlStore) ToPoll(ctx context.Context, limit int) ([]queue.Item, error) {
+	since := millis(time.Now().Add(-72 * time.Hour))
+	return s.rows(ctx, `SELECT `+columns+` FROM eta_rows
+		WHERE status = 'submitted' OR (status = 'valid' AND checked_at > ?)
+		ORDER BY checked_at LIMIT ?`, since, limit)
+}
+
+func (s sqlStore) Save(ctx context.Context, id string, u queue.Update) error {
+	problems, err := json.Marshal(u.Errors)
+	if err != nil {
+		return err
+	}
+	var body, checked any // NULL keeps the stored value
+	if len(u.Body) > 0 {
+		body = u.Body
+	}
+	if u.Checked {
+		checked = millis(u.At)
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE eta_rows SET status = ?, attempts = ?, next_attempt = ?, errors = ?,
+		body = COALESCE(?, body), checked_at = COALESCE(?, checked_at),
+		uuid = COALESCE(NULLIF(?, ''), uuid), long_id = COALESCE(NULLIF(?, ''), long_id),
+		submission_uuid = COALESCE(NULLIF(?, ''), submission_uuid) WHERE id = ?`,
+		string(u.Status), u.Attempts, millis(u.NextAttempt), string(problems),
+		body, checked, u.UUID, u.LongID, u.SubmissionUUID, id)
+	return err
+}
+```
+
+## Making ETA optional in an application
+
+There are three independent switches.
+
+1. **At project creation:** run `eta-init` inside your module to write the seam, or do not have it at all.
+   ```
+   go run github.com/i-ebraheem/go-eta/cmd/eta-init -kind invoice|receipt|both -dir internal/taxauthority
+   ```
+2. **At build time:** `-tags noeta` leaves ETA, and every go-eta package, out of the binary.
+3. **At run time:** `Config.Enabled`, per customer, off by default. When off, nothing is sent.
+
+`eta-init` writes `port.go` (your app's neutral interface), `eta_on.go`, `store_on.go` (a `queue.Store` for you to fill in) and `eta_off.go`. It overwrites nothing and runs no command. Keep database migrations and ETA columns **outside** the build tag, so one database can move between builds. `Available` tells your UI whether this build has ETA at all.
+
+## What is unconfirmed
+
+Only ETA pre-production can settle these. For receipts, `receipt.Quirks` flips the following without a new release; the zero value is our default.
+
+| Point | Default | Quirk |
+|---|---|---|
+| Receipt type casing | `s`, `r`, `RWR` (specification table; samples use capitals) | `UpperCaseReceiptType` |
+| Return type code | `r` | `ReturnType`, for example `SR` |
+| UUID letter case | lower-case hex | `UpperCaseUUID` |
+| Empty `uuid` field while hashing | included | `OmitEmptyUUIDFromHash` |
+| Exempt line | sends a zero-amount T1 item | `OmitExemptTaxItem` |
+| `signatures` in the submission | sent as an empty list | `OmitSignatures` |
+| Seconds in the QR link's time | kept | `QRDropSeconds` |
+| Quotes, backslashes, control characters | replaced by spaces | `KeepSpecialCharacters` |
+
+Also unconfirmed, with no switch:
+
+- **The receipt UUID algorithm as a whole.** The UUID of the SDK's sample receipt could not be reproduced.
+- Token requests, including the point-of-sale headers.
+- How the document search matches, how soon it indexes, and how it ends a result. A lost invoice submission is resolved through it: an answer that is not clearly complete defers the row instead of resending.
+- Response shapes of the receipt and code endpoints.
+- Tax bases: invoices include T3 in the T2 base (as the SDK's sample invoice does), receipts do not (as its calculation page says). T4 is taken on the net less item discounts, from the samples.
+
+## Moving from decimal or float money
+
+Amounts are `eta.Amount`: fixed point with 5 decimals, rounding half away from zero, range about ±92 trillion.
+
+- From a decimal library: `eta.ParseAmount(d.String())`.
+- From `float64`: `eta.AmountFromFloat(f)`, which fails on NaN, infinity or overflow. Convert stored values once, at the boundary, and do the arithmetic in `Amount`.
+- Arithmetic returns no error. An overflow or division by zero gives an invalid value that stays invalid; check `Valid()`. The builders reject it.
+- Totals computed by your float code can differ from `Build`'s in the fifth decimal. Compare before switching.
+
+## Limitations
+
+- Receipt `contractor` and `beneficiary` are not supported. Receipt `feesAmount` and `adjustment` are always zero, as the specification reserves them.
+- A fee (T5 to T20) given only as a rate is refused: the SDK states no formula.
+- ETA's threshold for identifying a person on an invoice is not set; pass `Input.PersonIDThreshold`.
+- Time windows (24 hours to submit a receipt, corrections, returns) are constants for you to enforce.
+- If the search index lags more than 10 minutes behind a lost submission and ETA then refuses the resent document as already received, the row ends up invalid although ETA has the document.
+- A lookup cannot tell a rebuilt invoice from the refused one if the internal ID, issuer and issue time are all the same. Use a new issue time when rebuilding.
+- The Windows certificate store signer is compile-checked only.
+- Code management calls do not enforce ETA's rate limits.
