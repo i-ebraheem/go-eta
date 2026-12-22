@@ -21,6 +21,9 @@ const (
 // Transport adapts the invoice API to queue.Runner.
 type Transport struct {
 	Client *eta.Client
+	// Now is the local clock that cancellation and rejection windows are judged
+	// by, corrected by Client.ClockSkew once known. Default time.Now.
+	Now func() time.Time
 }
 
 var (
@@ -114,7 +117,63 @@ func status(s string) queue.Status {
 	return ""
 }
 
-// Status implements queue.Transport.
+// etaNow is the time by ETA's clock, as far as it is known.
+func (t Transport) etaNow() time.Time {
+	now := time.Now
+	if t.Now != nil {
+		now = t.Now
+	}
+	skew, _ := t.Client.ClockSkew() // zero until known
+	return now().Add(skew)
+}
+
+// readDate reads one of ETA's dates. Without a zone it is taken as UTC.
+func readDate(s string) (time.Time, bool) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04Z07:00"} {
+		if at, err := time.Parse(layout, s); err == nil {
+			return at, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// request reads a cancellation or rejection from its three dates. The SDK
+// contradicts itself on what the status is while the other party may still
+// decline, so the status (said: ETA says cancelled, or rejected) makes it final
+// only when the dates allow that. Anything unreadable keeps it open.
+func request(said bool, requestedOn, delayedTo, declinedOn *string, now time.Time) queue.Request {
+	text := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return strings.TrimSpace(*s)
+	}
+	asked, delayed, declined := text(requestedOn), text(delayedTo), text(declinedOn)
+	at, atOK := readDate(asked)
+	until, untilOK := readDate(delayed)
+	no, noOK := readDate(declined)
+	out := queue.Request{At: at, FinalAt: until}
+	// A decline older than the latest request no longer counts.
+	stands := declined != "" && (asked == "" || atOK && noOK && !no.Before(at))
+	unsure := declined != "" && !stands && !(atOK && noOK)
+	// A window that ends before its request is another request's.
+	over := delayed == "" || untilOK && !until.After(now) && !(atOK && until.Before(at))
+	switch {
+	case stands:
+		out.Phase = queue.PhaseDeclined
+	case said && !unsure && over:
+		out.Phase = queue.PhaseFinal
+	case said || asked != "":
+		out.Phase = queue.PhaseRequested
+	default:
+		return queue.Request{}
+	}
+	return out
+}
+
+// Status implements queue.Transport. A document is Cancelled or Rejected only
+// once that is final; while it can still be declined, or after it was, it is
+// Valid and State.Cancellation and State.Rejection say where the request is.
 func (t Transport) Status(ctx context.Context, item queue.Item) (queue.State, error) {
 	if item.UUID == "" {
 		return queue.State{}, errors.New("the row has no ETA UUID")
@@ -124,6 +183,21 @@ func (t Transport) Status(ctx context.Context, item queue.Item) (queue.State, er
 		return queue.State{}, err
 	}
 	out := queue.State{Status: status(det.Status), LongID: det.LongID, SubmissionUUID: det.SubmissionUUID}
+	now := t.etaNow()
+	out.Cancellation = request(out.Status == queue.Cancelled, det.CancelRequestDate, det.CancelRequestDelayedDate,
+		det.DeclineCancelRequestDate, now)
+	out.Rejection = request(out.Status == queue.Rejected, det.RejectRequestDate, det.RejectRequestDelayedDate,
+		det.DeclineRejectRequestDate, now)
+	switch out.Status {
+	case queue.Valid, queue.Cancelled, queue.Rejected:
+		out.Status = queue.Valid
+		if out.Cancellation.Phase == queue.PhaseFinal {
+			out.Status = queue.Cancelled
+		}
+		if out.Rejection.Phase == queue.PhaseFinal {
+			out.Status = queue.Rejected
+		}
+	}
 	if out.Status == queue.Invalid {
 		out.Errors = det.Errors()
 	}
@@ -145,7 +219,9 @@ const (
 // answer leaves none to ask about. ETA does not document exact matching, so
 // the internal ID, issuer and issue time are all compared. A match is that
 // document whatever its status, including invalid and cancelled; of several,
-// a valid or submitted one wins. ErrNotFound comes only from a complete,
+// a valid or submitted one wins. A search result carries no cancellation or
+// rejection dates, so those of a cancelled, rejected or invalid match are read
+// from its details before answering. ErrNotFound comes only from a complete,
 // well-formed answer: anything else is an error, which defers the row. Not
 // confirmed against the real ETA: the answer's fields and the indexing delay.
 func (t Transport) Lookup(ctx context.Context, item queue.Item) (queue.State, error) {
@@ -225,17 +301,24 @@ func rank(s queue.Status) int {
 	return 0 // invalid
 }
 
-// withReasons adds why a refused document was refused, as Status does.
+// withReasons reads the details of a document that no longer stands: why it was
+// refused, and whether a cancellation or rejection is final, which a search
+// result does not say.
 func (t Transport) withReasons(ctx context.Context, found queue.State) (queue.State, error) {
-	if found.Status != queue.Invalid && found.Status != queue.Rejected {
+	if found.Status != queue.Invalid && found.Status != queue.Rejected && found.Status != queue.Cancelled {
 		return found, nil
 	}
 	now, err := t.Status(ctx, queue.Item{UUID: found.UUID})
 	if err != nil {
 		return queue.State{}, err
 	}
-	found.Errors = now.Errors
-	if now.Status != "" {
+	// An invalid document never stood, so nothing is left to decline.
+	if found.Status == queue.Cancelled && now.Status == queue.Invalid {
+		return found, nil
+	}
+	found.Errors, found.Cancellation, found.Rejection = now.Errors, now.Cancellation, now.Rejection
+	// An unknown status must not leave the search's Cancelled or Rejected.
+	if now.Status != "" || found.Status != queue.Invalid {
 		found.Status = now.Status
 	}
 	return found, nil

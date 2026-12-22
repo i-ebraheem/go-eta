@@ -94,6 +94,8 @@ type DocumentDetails struct {
 	RejectRequestDate        *string `json:"rejectRequestDate"`
 	CancelRequestDelayedDate *string `json:"cancelRequestDelayedDate"`
 	DeclineCancelRequestDate *string `json:"declineCancelRequestDate"`
+	RejectRequestDelayedDate *string `json:"rejectRequestDelayedDate"`
+	DeclineRejectRequestDate *string `json:"declineRejectRequestDate"`
 	ValidationResults        *struct {
 		Status          string `json:"status"`
 		ValidationSteps []struct {
