@@ -96,13 +96,14 @@ type CreateResult struct {
 // ItemFailure is an item ETA refused inside a 200 answer, for example because
 // the code is already registered or the parent code does not exist.
 type ItemFailure struct {
-	Index    int    // position in the items given to Create, -1 if unknown
+	Index    int    // position in the items given, -1 if unknown
 	ItemCode string // empty if unknown
 	Error    eta.ErrorDetail
 }
 
-// ItemsError reports that Create was answered with 200 but not every item was
-// accepted. Items not listed may have been registered: check before resending.
+// ItemsError reports that a request was answered with 200 but not every item
+// was accepted. Items not listed may have been accepted: check before
+// resending.
 type ItemsError struct{ Failed []ItemFailure }
 
 func (e *ItemsError) Error() string {
@@ -156,6 +157,67 @@ func Create(ctx context.Context, c *eta.Client, items []NewCode) (*CreateResult,
 		return nil, err
 	}
 	res := parseCreate(raw, items)
+	if len(res.Failed) > 0 {
+		return res, &ItemsError{Failed: res.Failed}
+	}
+	return res, nil
+}
+
+const reusePath = basePath + "/requests/codeusages"
+
+// Reuse asks to use a code that another taxpayer registered.
+type Reuse struct {
+	CodeType Type   // empty means EGS
+	ItemCode string // the code to reuse
+	Comment  string
+}
+
+// RequestReuse asks ETA to let this taxpayer use existing codes. ETA staff must
+// approve a request before the code can be used on documents.
+//
+// Invalid input is returned as eta.FieldErrors and nothing is sent. As with
+// Create, ETA reports refusals (ValidationError: the taxpayer already uses the
+// code) inside a 200 answer; both the result and an *ItemsError are then
+// returned.
+func RequestReuse(ctx context.Context, c *eta.Client, items []Reuse) (*CreateResult, error) {
+	if len(items) == 0 {
+		return nil, eta.FieldErrors{fieldError("items", CodeRequired, "nothing to request")}
+	}
+	type wire struct {
+		CodeType Type   `json:"codetype"`
+		ItemCode string `json:"itemCode"`
+		Comment  string `json:"comment"`
+	}
+	var errs eta.FieldErrors
+	req := struct {
+		Items []wire `json:"items"`
+	}{make([]wire, len(items))}
+	asked := make([]NewCode, len(items)) // to name the refused items
+	for i, it := range items {
+		if it.CodeType == "" {
+			it.CodeType = EGS
+		}
+		if it.CodeType != EGS && it.CodeType != GS1 {
+			errs = append(errs, fieldError(fmt.Sprintf("items[%d].codeType", i), CodeInvalid, "must be EGS or GS1"))
+		}
+		if strings.TrimSpace(it.ItemCode) == "" {
+			errs = append(errs, fieldError(fmt.Sprintf("items[%d].itemCode", i), CodeRequired, "required"))
+		}
+		req.Items[i] = wire{it.CodeType, it.ItemCode, it.Comment}
+		asked[i] = NewCode{ItemCode: it.ItemCode}
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := c.Do(ctx, http.MethodPut, reusePath, body, &raw); err != nil {
+		return nil, err
+	}
+	res := parseCreate(raw, asked)
 	if len(res.Failed) > 0 {
 		return res, &ItemsError{Failed: res.Failed}
 	}
