@@ -106,6 +106,9 @@ func receipts(t *testing.T) (out [][]byte) {
 				Quantity: eta.AmountFromInt(1), UnitPrice: eta.MustAmount("11.4"), TaxInclusive: true,
 				Taxes: []receipt.Tax{{Type: "T1", SubType: "V009", Rate: eta.AmountFromInt(14)}}}}}
 		switch k {
+		case receipt.Sale:
+			// An insured sale: the fake recomputes its uuid too.
+			in.Contractor = &receipt.ContractorShare{Name: "Insurer", Amount: eta.MustAmount("9")}
 		case receipt.Return:
 			in.ReferenceUUID = sale
 		case receipt.ReturnWithoutReference:

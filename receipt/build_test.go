@@ -225,12 +225,19 @@ func TestUUIDAndQuirks(t *testing.T) {
 
 func TestQR(t *testing.T) {
 	got := receipt.QR("https://preprod.invoicing.eta.gov.eg", "abc", issued, amt("34.2"), "123456789", receipt.Quirks{})
-	want := "https://preprod.invoicing.eta.gov.eg/receipts/search/abc/share/2026-01-02T03:04:05Z#Total:34.20,IssuerRIN:123456789"
+	want := "https://preprod.invoicing.eta.gov.eg/receipts/search/abc/share/2026-01-02T03:04Z#Total:34.200,IssuerRIN:123456789"
 	if got != want {
 		t.Errorf("%s", got)
 	}
-	got = receipt.QR("https://p/", "abc", issued, amt("5"), "1", receipt.Quirks{QRDropSeconds: true})
-	if got != "https://p/receipts/search/abc/share/2026-01-02T03:04Z#Total:5.00,IssuerRIN:1" {
+	got = receipt.QR("https://p/", "abc", issued, amt("5"), "1", receipt.Quirks{QRKeepSeconds: true})
+	if got != "https://p/receipts/search/abc/share/2026-01-02T03:04:05Z#Total:5.000,IssuerRIN:1" {
+		t.Errorf("%s", got)
+	}
+	// The example on the SDK's Receipt Issuance FAQ, byte for byte.
+	const example = "http://invoicing.eta.gov.eg/receipts/search/68e656b251e67e8358bef8483ab0d51c6619f3e7a1a9f0e75838d41ff368f320/share/2022-02-19T02:00Z#Total:1000.000,IssuerRIN:674859545"
+	got = receipt.QR("http://invoicing.eta.gov.eg", "68e656b251e67e8358bef8483ab0d51c6619f3e7a1a9f0e75838d41ff368f320",
+		time.Date(2022, 2, 19, 4, 0, 0, 0, time.FixedZone("Cairo", 2*3600)), amt("1000"), "674859545", receipt.Quirks{})
+	if got != example {
 		t.Errorf("%s", got)
 	}
 }

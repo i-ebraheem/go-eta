@@ -28,8 +28,11 @@ const (
 	CodeBuyerRequired = "buyer_required"
 )
 
-// PaymentCash is the default payment method.
-const PaymentCash = "C"
+// The default payment methods: without and with a contractor.
+const (
+	PaymentCash           = "C"
+	PaymentCashContractor = "CC"
+)
 
 const paymentMethods = "C V CC VC VO PR GC P O"
 
@@ -57,7 +60,19 @@ type Input struct {
 	Buyer          Buyer
 	Lines          []Line
 	ExtraDiscounts []Discount // rates apply to the net amount
-	PaymentMethod  string     // "" means cash
+	// PaymentMethod "" means cash (C), or cash with contractor (CC) when
+	// there is a Contractor.
+	PaymentMethod string
+	// Contractor, for an insured or otherwise shared sale, pays part of the
+	// total; the buyer (the beneficiary) pays the rest.
+	Contractor *ContractorShare
+	// BuyerIDThreshold is the total in EGP from which a person must be
+	// identified. Zero means BuyerIDThresholdEGP (150,000, from the receipt
+	// v1.2 page). ETA's August 2024 notice of 25,000 EGP may also apply to
+	// receipts: set it if that is so for you.
+	BuyerIDThreshold eta.Amount
+	// NoBuyerIDCheck turns that requirement off.
+	NoBuyerIDCheck bool
 
 	SalesOrderCode string
 	DeliveryMode   string
@@ -65,6 +80,19 @@ type Input struct {
 	NetWeight      eta.Amount
 
 	Quirks Quirks
+}
+
+// ContractorShare is what a contractor, such as an insurer, pays of a receipt.
+// The beneficiary's amount is the total less Amount, so the two always add up.
+//
+// Never put a patient, doctor or diagnosis in any field of a receipt.
+type ContractorShare struct {
+	Name   string     // optional; at most 100 characters on a sale, 200 on a return
+	Amount eta.Amount // 0 to the total, in the receipt's currency
+	// Rate and BeneficiaryRate are sent only when not zero. The SDK does not
+	// say whether they are percentages or fractions, so none is computed.
+	Rate            eta.Amount
+	BeneficiaryRate eta.Amount
 }
 
 // Line is one line of an Input.
@@ -304,8 +332,40 @@ func (b *builder) seller(s Seller) Seller {
 	return s
 }
 
+// shares splits the total between the contractor and the beneficiary.
+func (b *builder) shares(in Input, total eta.Amount) (*Contractor, *Beneficiary) {
+	c := in.Contractor
+	if c == nil {
+		return nil, nil
+	}
+	name := b.clean(c.Name)
+	limit := 100
+	if in.Kind != Sale {
+		limit = 200
+	}
+	if len([]rune(name)) > limit {
+		b.add("contractor.name", CodeOutOfRange, fmt.Sprintf("at most %d characters", limit))
+	}
+	if strings.TrimSpace(name) == "" {
+		name = ""
+	}
+	if b.nonNegative("contractor.amount", c.Amount) && total.Valid() && c.Amount.Cmp(total) > 0 {
+		b.add("contractor.amount", CodeOutOfRange, "must not exceed the total")
+	}
+	for _, r := range []struct {
+		field string
+		rate  eta.Amount
+	}{{"contractor.rate", c.Rate}, {"beneficiary.rate", c.BeneficiaryRate}} {
+		if b.nonNegative(r.field, r.rate) && r.rate.Cmp(hundred) > 0 {
+			b.add(r.field, CodeOutOfRange, "must be at most 100")
+		}
+	}
+	return &Contractor{Name: name, Amount: c.Amount, Rate: c.Rate},
+		&Beneficiary{Amount: total.Sub(c.Amount), Rate: c.BeneficiaryRate}
+}
+
 // buyer applies the SDK's identification rules to a total in EGP.
-func (b *builder) buyer(u Buyer, rin string, totalEGP eta.Amount) Buyer {
+func (b *builder) buyer(u Buyer, rin string, totalEGP, threshold eta.Amount) Buyer {
 	if u.Type == "" {
 		u.Type = "P"
 	}
@@ -329,7 +389,7 @@ func (b *builder) buyer(u Buyer, rin string, totalEGP eta.Amount) Buyer {
 		if u.ID != "" && !digits(u.ID, 14) {
 			b.add("buyer.id", CodeInvalid, "a national ID has 14 digits")
 		}
-		if totalEGP.Cmp(eta.AmountFromInt(BuyerIDThresholdEGP)) >= 0 {
+		if threshold.Sign() > 0 && totalEGP.Cmp(threshold) >= 0 {
 			if u.ID == "" {
 				b.add("buyer.id", CodeBuyerRequired, "this total needs the buyer's national ID")
 			}
@@ -438,6 +498,9 @@ func Build(in Input) (*Built, error) {
 	doc.PaymentMethod = in.PaymentMethod
 	if doc.PaymentMethod == "" {
 		doc.PaymentMethod = PaymentCash
+		if in.Contractor != nil {
+			doc.PaymentMethod = PaymentCashContractor
+		}
 	}
 	if !slices.Contains(strings.Fields(paymentMethods), doc.PaymentMethod) {
 		b.add("paymentMethod", CodeInvalid, "must be one of "+paymentMethods)
@@ -477,7 +540,17 @@ func Build(in Input) (*Built, error) {
 	case doc.TotalAmount.Sign() < 0:
 		b.add("extraDiscounts", CodeOutOfRange, "must not exceed the total")
 	}
-	doc.Buyer = b.buyer(in.Buyer, doc.Seller.RIN, totalEGP)
+	threshold := in.BuyerIDThreshold
+	switch {
+	case !b.nonNegative("buyerIDThreshold", threshold):
+	case threshold.IsZero():
+		threshold = eta.AmountFromInt(BuyerIDThresholdEGP)
+	}
+	if in.NoBuyerIDCheck {
+		threshold = eta.Amount{}
+	}
+	doc.Buyer = b.buyer(in.Buyer, doc.Seller.RIN, totalEGP, threshold)
+	doc.Contractor, doc.Beneficiary = b.shares(in, doc.TotalAmount)
 	if len(b.errs) > 0 {
 		return nil, b.errs
 	}

@@ -53,9 +53,10 @@ type SubmissionResult struct {
 	RejectedDocuments []Refused  `json:"rejectedDocuments"`
 }
 
-// Submit sends receipts. Each element is the stored JSON of one receipt and is
-// sent byte for byte.
-func Submit(ctx context.Context, c *eta.Client, bodies [][]byte, q Quirks) (*SubmissionResult, error) {
+// Batch is the submission JSON of the receipts: what Submit sends, and what can
+// be uploaded in ETA's portal by hand. Each element is the stored JSON of one
+// receipt and is used byte for byte. The SDK's limits are enforced.
+func Batch(bodies [][]byte, q Quirks) ([]byte, error) {
 	if len(bodies) == 0 {
 		return nil, errors.New("nothing to submit")
 	}
@@ -81,8 +82,17 @@ func Submit(ctx context.Context, c *eta.Client, bodies [][]byte, q Quirks) (*Sub
 	if req.Len() > MaxSubmissionBytes {
 		return nil, fmt.Errorf("submission is %d bytes; the limit is %d", req.Len(), MaxSubmissionBytes)
 	}
+	return req.Bytes(), nil
+}
+
+// Submit sends receipts, as the Batch of their stored bodies.
+func Submit(ctx context.Context, c *eta.Client, bodies [][]byte, q Quirks) (*SubmissionResult, error) {
+	req, err := Batch(bodies, q)
+	if err != nil {
+		return nil, err
+	}
 	var out SubmissionResult
-	if err := c.Do(ctx, http.MethodPost, "/api/v1/receiptsubmissions", req.Bytes(), &out); err != nil {
+	if err := c.Do(ctx, http.MethodPost, "/api/v1/receiptsubmissions", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

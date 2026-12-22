@@ -34,15 +34,16 @@ func UUID(doc *Document, q Quirks) (string, error) {
 }
 
 // QR is the text of a receipt's QR code. portal is eta.Endpoints.Portal and
-// total the receipt's totalAmount, printed with two decimals.
+// total the receipt's totalAmount, printed with three decimals, and the time
+// has no seconds, both as in the SDK's example.
 func QR(portal, uuid string, issuedAt time.Time, total eta.Amount, rin string, q Quirks) string {
-	layout := "2006-01-02T15:04:05Z"
-	if q.QRDropSeconds {
-		layout = "2006-01-02T15:04Z"
+	layout := "2006-01-02T15:04Z"
+	if q.QRKeepSeconds {
+		layout = "2006-01-02T15:04:05Z"
 	}
-	sum := total.Round(2).String()
+	sum := total.Round(3).String()
 	whole, frac, _ := strings.Cut(sum, ".")
-	sum = whole + "." + (frac + "00")[:2]
+	sum = whole + "." + (frac + "000")[:3]
 	return strings.TrimRight(portal, "/") + "/receipts/search/" + uuid + "/share/" + issuedAt.UTC().Format(layout) +
 		"#Total:" + sum + ",IssuerRIN:" + rin
 }

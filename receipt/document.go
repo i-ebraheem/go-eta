@@ -27,6 +27,20 @@ const (
 	CorrectionWindowWithReference = 96 * time.Hour
 )
 
+// SubmitDeadline is the latest time to submit a receipt issued at issued:
+// SubmitWindow later. A correction has its CorrectionDeadline instead.
+func SubmitDeadline(issued time.Time) time.Time { return issued.Add(SubmitWindow) }
+
+// CorrectionDeadline is the latest time ETA accepts the correction of a
+// receipt (referenceOldUUID). issued is the issue time the SDK measures from;
+// withReference says ETA holds the invalid receipt that is referred to.
+func CorrectionDeadline(issued time.Time, withReference bool) time.Time {
+	if withReference {
+		return issued.Add(CorrectionWindowWithReference)
+	}
+	return issued.Add(CorrectionWindow)
+}
+
 // Kind is the kind of receipt.
 type Kind string
 
@@ -53,8 +67,9 @@ type Quirks struct {
 	OmitExemptTaxItem bool
 	// OmitSignatures leaves the empty "signatures" list off the submission.
 	OmitSignatures bool
-	// QRDropSeconds writes the QR link's time without seconds.
-	QRDropSeconds bool
+	// QRKeepSeconds writes the QR link's time with seconds; the SDK's example
+	// has none.
+	QRKeepSeconds bool
 	// KeepSpecialCharacters sends quotes, backslashes and control characters
 	// as given. By default each becomes a space, so that JSON escaping cannot
 	// make ETA's canonical text differ from ours.
@@ -79,6 +94,22 @@ type Document struct {
 	TaxTotals                []TaxTotal   `json:"taxTotals,omitempty"`
 	PaymentMethod            string       `json:"paymentMethod"`
 	Adjustment               eta.Amount   `json:"adjustment"` // reserved: zero
+	Contractor               *Contractor  `json:"contractor,omitempty"`
+	Beneficiary              *Beneficiary `json:"beneficiary,omitempty"`
+}
+
+// Contractor is the part of the total a contractor pays. Never put a patient,
+// doctor or diagnosis in any field.
+type Contractor struct {
+	Name   string     `json:"name,omitempty"`
+	Amount eta.Amount `json:"amount"`
+	Rate   eta.Amount `json:"rate,omitzero"`
+}
+
+// Beneficiary is the part of the total the buyer pays.
+type Beneficiary struct {
+	Amount eta.Amount `json:"amount"`
+	Rate   eta.Amount `json:"rate,omitzero"`
 }
 
 // Header identifies a receipt.
