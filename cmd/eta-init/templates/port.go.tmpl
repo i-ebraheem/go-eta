@@ -1,0 +1,169 @@
+// Package {{.Package}} is this application's boundary with the Egyptian Tax
+// Authority (ETA). The rest of the application uses only what this file
+// declares, plus New and Available, which each build declares for itself.
+// Building with -tags noeta leaves ETA support, and every go-eta package, out.
+//
+// Keep migrations and ETA columns outside the build tag, so that one database
+// moves between builds. There is no method to queue a document: insert its row
+// yourself, inside the same transaction as the business record it belongs to.
+{{- if .Invoice}}
+//
+// Invoices are signed, so they need a signer: a .pfx file or a certificate in
+// the Windows store.{{if .Receipt}} Receipts are not signed.{{end}}
+{{- else}}
+//
+// Receipts are not signed: no signer or certificate is needed.
+{{- end}}
+package {{.Package}}
+
+import (
+	"context"
+	"errors"
+	"strings"
+{{- if .Receipt}}
+	"time"
+{{- end}}
+)
+
+// ErrDisabled is returned by calls that need ETA when it is off or left out.
+var ErrDisabled = errors.New("ETA support is disabled")
+
+// Deps is what New needs from the application. Add your database handle here;
+// this file is built either way, so keep go-eta types out of it.
+type Deps struct{}
+
+// Config is a customer's ETA settings.
+type Config struct {
+	Enabled     bool   // off by default
+	Environment string // "preprod" (also when empty) or "production"
+{{- if .Invoice}}
+	Invoice     InvoiceConfig
+{{- end}}
+{{- if .Receipt}}
+	Receipt     ReceiptConfig
+{{- end}}
+	Endpoints   Endpoints // for tests; leave zero to use ETA
+}
+
+// Endpoints replaces ETA's base URLs.
+type Endpoints struct{ Identity, API, Portal string }
+{{- if .Invoice}}
+
+// InvoiceConfig is the e-invoicing registration and the signer.
+type InvoiceConfig struct {
+	ClientID, ClientSecret string
+
+	SignerKind           string // "pkcs12" or "windows_store"
+	PFXPath, PFXPassword string
+	Thumbprint, PIN      string // Windows store
+}
+{{- end}}
+{{- if .Receipt}}
+
+// ReceiptConfig is the registration of one point of sale.
+type ReceiptConfig struct {
+	ClientID, ClientSecret string
+
+	POSSerial, POSOSVersion, POSModelFramework, PreSharedKey string
+}
+{{- end}}
+
+// Service is ETA support, enabled or not. Make one per set of settings and
+// reuse it: it caches the access token and keeps queue passes apart.
+type Service interface {
+	// Enabled reports whether anything is ever sent.
+	Enabled() bool
+{{- if .Invoice}}
+	// RunInvoices makes one submit-and-poll pass over the invoice rows.
+	RunInvoices(ctx context.Context) (Report, error)
+{{- end}}
+{{- if .Receipt}}
+	// IssueReceipt builds a receipt without any network call. Store its Body
+	// unchanged, inside the sale's transaction.
+	IssueReceipt(sale Sale) (Receipt, error)
+	// RunReceipts makes one submit-and-poll pass over the receipt rows.
+	RunReceipts(ctx context.Context) (Report, error)
+{{- end}}
+	// Close releases what the service holds. Do not call it during a run.
+	Close() error
+}
+
+// Report summarises one queue pass.
+type Report struct {
+	Sent, Polled, Deferred int
+	Changes                []Change
+	Failures               []string
+}
+
+// Change is a row's status change.
+type Change struct{ ID, From, To string }
+
+// FieldError is one problem with a document. Code is stable, for translation.
+type FieldError struct{ Field, Code, Message string }
+
+// ValidationError is every problem found with a document.
+type ValidationError []FieldError
+
+// Error implements error.
+func (e ValidationError) Error() string {
+	parts := make([]string, len(e))
+	for i, f := range e {
+		parts[i] = f.Field + ": " + f.Message
+	}
+	return strings.Join(parts, "; ")
+}
+{{- if .Receipt}}
+
+// Sale is what a receipt is made from. Numbers are decimal strings such as
+// "11.40", so that no precision is lost on the way. Extend it, and its mapping
+// in eta_on.go, as the application needs (discounts, other taxes and so on).
+type Sale struct {
+	Number   string
+	IssuedAt time.Time
+	// PreviousUUID is this point of sale's previous receipt, "" for the first.
+	// Read it and store the new one in the same transaction.
+	PreviousUUID string
+	ReturnOf     string // the sale's UUID, for a return
+
+	Seller             Seller
+	BuyerID, BuyerName string // required from 150,000 EGP
+	Lines              []SaleLine
+}
+
+// Seller is the taxpayer and point of sale.
+type Seller struct {
+	RIN, TradeName, BranchCode, DeviceSerial, ActivityCode string
+	Governate, RegionCity, Street, BuildingNumber          string
+}
+
+// SaleLine is one line. UnitPrice includes VAT.
+type SaleLine struct {
+	InternalCode, Description, ItemType, ItemCode, UnitType string
+	Quantity, UnitPrice                                     string
+	VATSubtype, VATRate                                     string // e.g. "V009", "14"
+}
+
+// Receipt is an issued receipt.
+type Receipt struct {
+	UUID  string
+	Body  []byte
+	QR    string // text of the printed QR code
+	Total string
+}
+{{- end}}
+
+// disabled serves both a build without ETA and a customer with it off. It
+// makes no calls.
+type disabled struct{}
+
+func (disabled) Enabled() bool { return false }
+func (disabled) Close() error  { return nil }
+{{- if .Invoice}}
+
+func (disabled) RunInvoices(context.Context) (Report, error) { return Report{}, nil }
+{{- end}}
+{{- if .Receipt}}
+
+func (disabled) IssueReceipt(Sale) (Receipt, error)          { return Receipt{}, ErrDisabled }
+func (disabled) RunReceipts(context.Context) (Report, error) { return Report{}, nil }
+{{- end}}

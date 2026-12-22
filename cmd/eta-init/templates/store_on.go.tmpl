@@ -1,0 +1,73 @@
+//go:build !noeta
+
+package {{.Package}}
+
+import (
+	"context"
+	"errors"
+
+{{if .Invoice -}}
+	"github.com/i-ebraheem/go-eta/invoice"
+{{end -}}
+	"github.com/i-ebraheem/go-eta/queue"
+)
+
+// The migrations and columns behind this store belong outside the build tag,
+// and rows are inserted by the application's own transactions, not here.
+//
+// With an ORM: Save must write zero values too (Attempts 0, a zero
+// NextAttempt, no errors), which struct-based updates often skip, so update
+// named columns or a map. Do not run Save inside a wider transaction.
+//
+// With database/sql on a single connection: read every row and close the Rows
+// before returning, and leave no transaction open between calls. The runner
+// never calls the store while a request is in flight, so the connection is free
+// for the rest of the application during the slow part.
+
+var errNotImplemented = errors.New("ETA store: not implemented yet, see store_on.go")
+
+// store is the queue's view of one kind of ETA row.
+type store struct {
+	deps Deps
+	kind string // tells the tables apart
+}
+
+var _ queue.Store = store{}
+
+// Due returns up to limit pending rows, oldest first, with Body as stored.
+{{- if .Invoice}}
+// Invoices: leave out rows whose NextAttempt is in the future.
+{{- end}}
+{{- if .Receipt}}
+// Receipts: include rows whose NextAttempt is in the future, in chain order,
+// so that nothing overtakes them.
+{{- end}}
+func (s store) Due(ctx context.Context, limit int) ([]queue.Item, error) {
+	return nil, errNotImplemented
+}
+
+// ToPoll returns up to limit rows to ask ETA about, longest unchecked first:
+// the submitted ones, and any valid or cancelled ones still watched for a later
+// rejection or cancellation. How long to watch them is decided here.
+func (s store) ToPoll(ctx context.Context, limit int) ([]queue.Item, error) {
+	return nil, errNotImplemented
+}
+
+// Save writes u to row id, durably. Always write Status, Attempts, NextAttempt
+// and Errors; write Body, UUID, LongID and SubmissionUUID only when non-empty;
+// when Checked, record u.At as the time of the last check. Body must be kept
+// byte for byte (a blob, not a JSON column that reformats it).
+func (s store) Save(ctx context.Context, id string, u queue.Update) error {
+	return errNotImplemented
+}
+{{- if .Invoice}}
+
+// invoiceInput loads the business invoice behind a row. It is called only while
+// the row has no stored body, so nothing has been sent for it. IssuedAt must not
+// be in the future. When you reset a refused row to rebuild it, give it a new
+// IssuedAt, so that a lookup can tell it from the refused document. Return
+// errors as they are.
+func (s store) invoiceInput(ctx context.Context, id string) (invoice.Input, error) {
+	return invoice.Input{}, errNotImplemented
+}
+{{- end}}

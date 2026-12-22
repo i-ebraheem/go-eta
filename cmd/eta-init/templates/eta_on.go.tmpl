@@ -1,0 +1,198 @@
+//go:build !noeta
+
+package {{.Package}}
+
+import (
+	"context"
+{{- if .Receipt}}
+	"errors"
+{{- end}}
+	"fmt"
+{{- if .Invoice}}
+	"time"
+{{- end}}
+
+	"github.com/i-ebraheem/go-eta"
+{{- if .Invoice}}
+	"github.com/i-ebraheem/go-eta/invoice"
+{{- end}}
+	"github.com/i-ebraheem/go-eta/queue"
+{{- if .Receipt}}
+	"github.com/i-ebraheem/go-eta/receipt"
+{{- end}}
+{{- if .Invoice}}
+	"github.com/i-ebraheem/go-eta/signer"
+{{- end}}
+)
+
+// Available tells the interface whether to offer ETA settings at all.
+const Available = true
+
+type service struct {
+	config Config
+{{- if .Invoice}}
+	invoices     *queue.Runner
+	invoiceStore store
+	signer       signer.Signer // opened on first use
+{{- end}}
+{{- if .Receipt}}
+	receipts *queue.Runner
+	portal   string
+{{- end}}
+}
+
+// New builds the service for one customer's settings. When they are not
+// enabled it makes no calls.
+func New(cfg Config, deps Deps) (Service, error) {
+	if !cfg.Enabled {
+		return disabled{}, nil
+	}
+	environment := eta.Environment(cfg.Environment)
+	if environment == "" {
+		environment = eta.EnvPreprod
+	}
+	client := func(id, secret string, pos *eta.POSCredentials) (*eta.Client, error) {
+		return eta.New(eta.Options{Environment: environment, Endpoints: eta.Endpoints(cfg.Endpoints),
+			ClientID: id, ClientSecret: secret, POS: pos})
+	}
+	s := &service{config: cfg}
+{{- if .Invoice}}
+
+	invoiceClient, err := client(cfg.Invoice.ClientID, cfg.Invoice.ClientSecret, nil)
+	if err != nil {
+		return nil, fmt.Errorf("invoice settings: %w", err)
+	}
+	s.invoiceStore = store{deps: deps, kind: "invoice"}
+	s.invoices = &queue.Runner{Store: s.invoiceStore, Transport: invoice.Transport{Client: invoiceClient}, Prepare: s.prepareInvoice}
+{{- end}}
+{{- if .Receipt}}
+
+	r := cfg.Receipt
+	receiptClient, err := client(r.ClientID, r.ClientSecret, &eta.POSCredentials{Serial: r.POSSerial,
+		OSVersion: r.POSOSVersion, ModelFramework: r.POSModelFramework, PreSharedKey: r.PreSharedKey})
+	if err != nil {
+		return nil, fmt.Errorf("receipt settings: %w", err)
+	}
+	s.portal = receiptClient.Endpoints().Portal
+	// Ordered, so that no receipt overtakes the one it names as previous.
+	s.receipts = &queue.Runner{Store: store{deps: deps, kind: "receipt"}, Transport: receipt.Transport{Client: receiptClient}, Ordered: true}
+{{- end}}
+	return s, nil
+}
+
+func (s *service) Enabled() bool { return true }
+
+func (s *service) Close() error {
+{{- if .Invoice}}
+	if s.signer != nil {
+		err := s.signer.Close()
+		s.signer = nil
+		return err
+	}
+{{- end}}
+	return nil
+}
+
+func report(r queue.Report) Report {
+	out := Report{Sent: r.Sent, Polled: r.Polled, Deferred: r.Deferred}
+	for _, c := range r.Changes {
+		out.Changes = append(out.Changes, Change{ID: c.ID, From: string(c.From), To: string(c.To)})
+	}
+	for _, err := range r.Failures {
+		out.Failures = append(out.Failures, err.Error())
+	}
+	return out
+}
+{{- if .Invoice}}
+
+func (s *service) RunInvoices(ctx context.Context) (Report, error) {
+	r, err := s.invoices.RunOnce(ctx)
+	return report(r), err
+}
+
+// prepareInvoice builds and signs a row that has no body yet. Returning
+// eta.FieldErrors marks the row invalid, so settings problems are returned as
+// plain errors, which only put the row off.
+func (s *service) prepareInvoice(ctx context.Context, item queue.Item) ([]byte, error) {
+	input, err := s.invoiceStore.invoiceInput(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := invoice.ValidateIssuer(input.Issuer, input.ActivityCode); err != nil {
+		return nil, fmt.Errorf("issuer settings: %v", err) // %v: not the row's fault
+	}
+	document, err := invoice.Build(input)
+	if err != nil {
+		return nil, err
+	}
+	if s.signer == nil && document.DocumentTypeVersion != invoice.Version09 {
+		c := s.config.Invoice
+		s.signer, err = signer.Open(signer.Config{Kind: c.SignerKind, PFXPath: c.PFXPath, Password: c.PFXPassword,
+			Thumbprint: c.Thumbprint, PIN: c.PIN})
+		if err != nil {
+			return nil, fmt.Errorf("signer: %w", err)
+		}
+	}
+	signed, err := invoice.Sign(ctx, s.signer, document, time.Now())
+	if err != nil {
+		_ = s.Close() // reopen next time: a token may have been removed
+		return nil, err
+	}
+	return signed.Body, nil
+}
+{{- end}}
+{{- if .Receipt}}
+
+func (s *service) RunReceipts(ctx context.Context) (Report, error) {
+	r, err := s.receipts.RunOnce(ctx)
+	return report(r), err
+}
+
+func (s *service) IssueReceipt(sale Sale) (Receipt, error) {
+	var problems ValidationError
+	number := func(field, value string) eta.Amount {
+		a, err := eta.ParseAmount(value)
+		if err != nil {
+			problems = append(problems, FieldError{Field: field, Code: "invalid", Message: "not a number"})
+		}
+		return a
+	}
+	seller := sale.Seller
+	input := receipt.Input{
+		Kind: receipt.Sale, Number: sale.Number, IssuedAt: sale.IssuedAt, PreviousUUID: sale.PreviousUUID,
+		Seller: receipt.Seller{RIN: seller.RIN, CompanyTradeName: seller.TradeName, BranchCode: seller.BranchCode,
+			DeviceSerialNumber: seller.DeviceSerial, ActivityCode: seller.ActivityCode,
+			BranchAddress: receipt.Address{Country: "EG", Governate: seller.Governate, RegionCity: seller.RegionCity,
+				Street: seller.Street, BuildingNumber: seller.BuildingNumber}},
+		Buyer: receipt.Buyer{ID: sale.BuyerID, Name: sale.BuyerName},
+	}
+	if sale.ReturnOf != "" {
+		input.Kind, input.ReferenceUUID = receipt.Return, sale.ReturnOf
+	}
+	for i, l := range sale.Lines {
+		key := fmt.Sprintf("lines[%d].", i)
+		input.Lines = append(input.Lines, receipt.Line{
+			InternalCode: l.InternalCode, Description: l.Description, ItemType: l.ItemType, ItemCode: l.ItemCode,
+			UnitType: l.UnitType, Quantity: number(key+"quantity", l.Quantity),
+			UnitPrice: number(key+"unitPrice", l.UnitPrice), TaxInclusive: true,
+			Taxes: []receipt.Tax{ {Type: "T1", SubType: l.VATSubtype, Rate: number(key+"vatRate", l.VATRate)} },
+		})
+	}
+	if len(problems) > 0 {
+		return Receipt{}, problems
+	}
+	built, err := receipt.Build(input)
+	var fields eta.FieldErrors
+	if errors.As(err, &fields) {
+		for _, f := range fields {
+			problems = append(problems, FieldError{Field: f.Field, Code: f.Code, Message: f.Message})
+		}
+		return Receipt{}, problems
+	}
+	if err != nil {
+		return Receipt{}, err
+	}
+	return Receipt{UUID: built.UUID, Body: built.Body, Total: built.Total.String(),
+		QR: receipt.QR(s.portal, built.UUID, sale.IssuedAt, built.Total, seller.RIN, input.Quirks)}, nil
+}
+{{- end}}

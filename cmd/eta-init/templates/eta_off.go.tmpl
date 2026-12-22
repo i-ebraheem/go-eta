@@ -1,0 +1,11 @@
+//go:build noeta
+
+// This build leaves ETA support out: do not import go-eta here.
+
+package {{.Package}}
+
+// Available tells the interface whether to offer ETA settings at all.
+const Available = false
+
+// New returns a service that does nothing, whatever the settings say.
+func New(Config, Deps) (Service, error) { return disabled{}, nil }
