@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -267,5 +268,122 @@ func TestEndToEnd(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// claimStore is store as a queue.Claimer, shared by several runners.
+type claimStore struct {
+	mu sync.Mutex
+	store
+	owners map[string]string
+	until  map[string]time.Time
+}
+
+func (s *claimStore) Due(ctx context.Context, n int) ([]queue.Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.store.Due(ctx, n)
+}
+
+func (s *claimStore) ToPoll(ctx context.Context, n int) ([]queue.Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.store.ToPoll(ctx, n)
+}
+
+func (s *claimStore) Claim(_ context.Context, id, owner string, until time.Time) (queue.Item, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.row(id)
+	if r.Status != queue.Pending || s.owners[id] != "" && s.owners[id] != owner && s.until[id].After(time.Now()) {
+		return queue.Item{}, false, nil
+	}
+	s.owners[id], s.until[id] = owner, until
+	return *r, true, nil
+}
+
+func (s *claimStore) Release(_ context.Context, id, owner string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.owners[id] == owner {
+		delete(s.owners, id)
+	}
+	return nil
+}
+
+func (s *claimStore) Save(ctx context.Context, id string, u queue.Update) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u.Owner != "" {
+		if s.owners[id] != u.Owner {
+			return queue.ErrClaimLost
+		}
+		s.until[id] = u.ClaimUntil
+		if u.ClaimUntil.IsZero() {
+			delete(s.owners, id)
+		}
+	}
+	return s.store.Save(ctx, id, u)
+}
+
+// Two processes over one table, with a lost response between them.
+func TestEndToEndSharedStore(t *testing.T) {
+	for name, k := range map[string]struct {
+		ordered   bool
+		transport func(*eta.Client) queue.Transport
+		bodies    func(*testing.T) [][]byte
+	}{
+		"invoice": {false, func(c *eta.Client) queue.Transport { return invoice.Transport{Client: c} }, invoices},
+		"receipt": {true, func(c *eta.Client) queue.Transport { return receipt.Transport{Client: c} }, receipts},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pos := &eta.POSCredentials{Serial: "POS1", OSVersion: "os", ModelFramework: "1", PreSharedKey: "key"}
+			srv, ep := etatest.New(etatest.Options{TB: t, ClientID: "cid", ClientSecret: "secret", POS: pos})
+			bodies := k.bodies(t)
+			s := &claimStore{store: store{errs: map[string][]eta.FieldError{}}, owners: map[string]string{},
+				until: map[string]time.Time{}}
+			for i, b := range bodies {
+				s.rows = append(s.rows, &queue.Item{ID: strconv.Itoa(i), Status: queue.Pending, Body: b})
+			}
+			runner := func(ahead time.Duration) *queue.Runner {
+				c, err := eta.New(eta.Options{Endpoints: ep, ClientID: "cid", ClientSecret: "secret", POS: pos,
+					MinInterval: -1, SearchInterval: -1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return &queue.Runner{Store: s, Transport: k.transport(c), Ordered: k.ordered, StatusInterval: -1,
+					Now: func() time.Time { return time.Now().Add(ahead) }}
+			}
+			ctx := context.Background()
+			run := func(rs ...*queue.Runner) {
+				var wg sync.WaitGroup
+				for _, r := range rs {
+					wg.Go(func() {
+						if _, err := r.RunOnce(ctx); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				wg.Wait()
+			}
+			srv.LoseResponse = true
+			run(runner(0), runner(0))
+			run(runner(2*time.Hour), runner(2*time.Hour))
+			run(runner(4 * time.Hour))
+			for i, b := range bodies {
+				n := 0
+				srv.Mu.Lock()
+				for _, sent := range srv.Bodies {
+					n += bytes.Count(sent, b)
+				}
+				srv.Mu.Unlock()
+				if r := s.rows[i]; r.Status != queue.Valid || n != 1 {
+					t.Errorf("document %d: %s, sent %d times (%v)", i, r.Status, n, s.errs[r.ID])
+				}
+			}
+			if len(s.owners) != 0 {
+				t.Errorf("still claimed: %v", s.owners)
+			}
+		})
 	}
 }

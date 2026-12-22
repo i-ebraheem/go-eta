@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"sync"
@@ -10,7 +11,7 @@ import (
 	"github.com/i-ebraheem/go-eta"
 )
 
-// Runner makes one submit-and-poll pass at a time. Zero values of the tuning
+// Runner makes one pass at a time. Zero values of the tuning
 // fields mean their defaults. Do not change fields during a pass.
 type Runner struct {
 	Store     Store
@@ -25,6 +26,18 @@ type Runner struct {
 	// Ordered keeps chain order (receipts): sending stops at the first row not
 	// yet due and after any deferral, so nothing overtakes.
 	Ordered bool
+	// RebuildUnsent gives Prepare a row again although it has a Body, as long as
+	// Attempts is zero: no send of it can have reached ETA, so it may be built
+	// with a new issue time and new settings. Prepare must then ignore
+	// Item.Body. After a Hold the other rows are sent as stored. Only for a
+	// store whose every send goes through the runner. It needs Prepare and is
+	// refused with Ordered.
+	RebuildUnsent bool
+	// ClaimFor is how long a claim on a Claimer store lasts, default 10 min.
+	// Keep it well above the longest request: once it expires another process
+	// may send the row. A claim is left to run out, not released, when a request
+	// was made and the row's outcome could not be saved.
+	ClaimFor time.Duration
 	// Limits overrides the transport's; default 100 documents, 1,500,000 bytes.
 	Limits Limits
 
@@ -141,19 +154,104 @@ func problem(code string, err error) []eta.FieldError {
 	return []eta.FieldError{{Code: code, Message: err.Error()}}
 }
 
-// pass is the state of one RunOnce.
+// pass is the state of one RunOnce, Submit or Refresh.
 type pass struct {
 	r      *Runner
 	ctx    context.Context
 	report *Report
+
+	claimer Claimer // nil when the Store is not one
+	owner   string  // random, one per pass
+	claims  map[string]bool
+	claimed []string // IDs in the order they were claimed
+	// sending holds the claimed rows handed to Transport.Submit and not saved
+	// since: ETA may be taking them, so their claims are not released.
+	sending map[string]bool
+	direct  bool // Submit: rows are taken whatever their NextAttempt
+	lost    bool // a claim was lost after sending
+}
+
+func (p *pass) until() time.Time {
+	if p.claimer == nil {
+		return time.Time{}
+	}
+	return p.r.now().Add(positive(p.r.ClaimFor, 10*time.Minute))
+}
+
+// claim takes a row before working on it and returns it as it is now. Without
+// a Claimer every row is the pass's already.
+func (p *pass) claim(it Item) (Item, bool, error) {
+	if p.claimer == nil {
+		return it, true, nil
+	}
+	if p.claims[it.ID] {
+		return it, false, nil
+	}
+	got, ok, err := p.claimer.Claim(p.ctx, it.ID, p.owner, p.until())
+	if err != nil {
+		return it, false, fmt.Errorf("claim row %s: %w", it.ID, err)
+	}
+	if !ok {
+		return it, false, nil
+	}
+	p.claims[it.ID] = true
+	p.claimed = append(p.claimed, it.ID)
+	got.ID = it.ID
+	if got.Status == "" {
+		got.Status = Pending
+	}
+	return got, true, nil
+}
+
+// release gives back the claims no Save has ended, even after the context has,
+// except those of rows still sending.
+func (p *pass) release() error {
+	var errs []error
+	for _, id := range p.claimed {
+		if !p.claims[id] || p.sending[id] {
+			continue
+		}
+		delete(p.claims, id)
+		if err := p.claimer.Release(context.WithoutCancel(p.ctx), id, p.owner); err != nil && !errors.Is(err, ErrClaimLost) {
+			errs = append(errs, fmt.Errorf("release row %s: %w", id, err))
+		}
+	}
+	p.claimed = nil
+	return errors.Join(errs...)
+}
+
+func lost(err error) bool { return errors.Is(err, ErrClaimLost) }
+
+// after handles a save that follows a request: a lost claim is reported and the
+// other rows are still saved.
+func (p *pass) after(err error) error {
+	if lost(err) {
+		p.lost = true
+		p.report.Failures = append(p.report.Failures, err)
+		return nil
+	}
+	return err
 }
 
 // save writes u even when the context has just ended, so that an answer
 // already received is not lost.
 func (p *pass) save(it Item, u Update) error {
 	u.At = p.r.now()
+	switch {
+	case p.claims[it.ID]:
+		u.Owner = p.owner
+	case p.claimer != nil && it.Status == Pending: // never write a row that is not ours
+		return fmt.Errorf("save row %s: %w", it.ID, ErrClaimLost)
+	}
 	if err := p.r.Store.Save(context.WithoutCancel(p.ctx), it.ID, u); err != nil {
+		if lost(err) {
+			delete(p.claims, it.ID)
+		}
 		return fmt.Errorf("save row %s: %w", it.ID, err)
+	}
+	delete(p.sending, it.ID)
+	if u.ClaimUntil.IsZero() {
+		delete(p.claims, it.ID)
 	}
 	if from := it.Status; u.Status != from && from != "" {
 		p.report.Changes = append(p.report.Changes, Change{ID: it.ID, From: from, To: u.Status})
@@ -163,8 +261,11 @@ func (p *pass) save(it Item, u Update) error {
 
 // later defers a row without changing its status.
 func (p *pass) later(it Item, attempts int, delay time.Duration, errs []eta.FieldError) error {
-	p.report.Deferred++
-	return p.save(it, Update{Status: it.Status, Attempts: attempts, NextAttempt: p.r.now().Add(delay), Errors: errs})
+	err := p.save(it, Update{Status: it.Status, Attempts: attempts, NextAttempt: p.r.now().Add(delay), Errors: errs})
+	if !lost(err) {
+		p.report.Deferred++
+	}
+	return err
 }
 
 func (p *pass) invalid(it Item, attempts int, errs []eta.FieldError) error {
@@ -188,21 +289,33 @@ func (p *pass) pace() error {
 
 // RunOnce sends what is due, then polls. ETA and network failures are recorded
 // on the rows and in the Report; the error is for a store failure, an ended
-// context or ErrBusy. Rows are handled one pass at a time per Runner; nothing
-// guards against a second Runner or process over the same rows.
+// context, a misconfigured Runner or ErrBusy. A Runner makes one pass at a
+// time; only a Claimer store guards against a second Runner or process over the
+// same rows.
 func (r *Runner) RunOnce(ctx context.Context) (Report, error) {
 	var report Report
-	if r.Store == nil || r.Transport == nil {
-		return report, errors.New("queue: Store and Transport are required")
-	}
-	if !r.mu.TryLock() {
-		return report, ErrBusy
+	p, err := r.begin(ctx, &report)
+	if err != nil {
+		return report, err
 	}
 	defer r.mu.Unlock()
-	p := &pass{r: r, ctx: ctx, report: &report}
-	blocked, err := p.send()
+	items, err := p.load("due rows", r.Store.Due, positive(r.DueLimit, 500))
+	blocked := false
+	if err == nil {
+		blocked, err = p.send(items)
+	}
 	if err == nil && !blocked {
-		err = p.poll()
+		limit := positive(r.PollLimit, 20)
+		if items, err = p.load("rows to poll", r.Store.ToPoll, limit); err == nil {
+			now := r.now()
+			due := items[:0:0]
+			for _, it := range items {
+				if it.Status != Pending && !it.NextAttempt.After(now) && len(due) < limit {
+					due = append(due, it)
+				}
+			}
+			err = p.poll(due)
+		}
 	}
 	if err == nil {
 		err = ctx.Err()
@@ -210,17 +323,105 @@ func (r *Runner) RunOnce(ctx context.Context) (Report, error) {
 	return report, err
 }
 
-// send submits the due rows. blocked means ETA refused access or asked to slow
-// down, so the pass must not poll either.
-func (p *pass) send() (blocked bool, err error) {
+// Submit is the sending half of a pass for just these rows, whatever their
+// NextAttempt. Only the IDs are used: each row is claimed and taken as the
+// Store then has it, so a row already sent is not sent again. The Store must
+// therefore be a Claimer. Refused with Ordered, where a row must not overtake
+// an older one.
+func (r *Runner) Submit(ctx context.Context, items ...Item) (Report, error) {
+	var report Report
+	if r.Ordered {
+		return report, errors.New("queue: Submit is not for Ordered runners; use RunOnce")
+	}
+	p, err := r.begin(ctx, &report)
+	if err != nil {
+		return report, err
+	}
+	defer r.mu.Unlock()
+	if p.claimer == nil {
+		return report, errors.New("queue: Submit needs a Store that is a Claimer, or an outdated Item could be sent twice")
+	}
+	p.direct = true
+	seen := map[string]bool{}
+	var rows []Item
+	for _, it := range items {
+		if !seen[it.ID] {
+			seen[it.ID] = true
+			rows = append(rows, it)
+		}
+	}
+	_, err = p.send(rows)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return report, err
+}
+
+// Refresh is the polling half of a pass for just these rows, whatever their
+// NextAttempt and PollLimit. Pass them as just loaded from the Store; Pending
+// rows are left alone.
+func (r *Runner) Refresh(ctx context.Context, items ...Item) (Report, error) {
+	var report Report
+	p, err := r.begin(ctx, &report)
+	if err != nil {
+		return report, err
+	}
+	defer r.mu.Unlock()
+	var rows []Item
+	for _, it := range items {
+		if it.Status != Pending && it.Status != "" {
+			rows = append(rows, it)
+		}
+	}
+	err = p.poll(rows)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return report, err
+}
+
+// begin checks the Runner and takes the pass lock, which the caller releases.
+func (r *Runner) begin(ctx context.Context, report *Report) (*pass, error) {
+	if r.Store == nil || r.Transport == nil {
+		return nil, errors.New("queue: Store and Transport are required")
+	}
+	if r.RebuildUnsent && (r.Ordered || r.Prepare == nil) {
+		return nil, errors.New("queue: RebuildUnsent needs Prepare and is not for Ordered runners")
+	}
+	if !r.mu.TryLock() {
+		return nil, ErrBusy
+	}
+	p := &pass{r: r, ctx: ctx, report: report}
+	if c, ok := r.Store.(Claimer); ok {
+		p.claimer, p.owner = c, rand.Text()
+		p.claims, p.sending = map[string]bool{}, map[string]bool{}
+	}
+	return p, nil
+}
+
+func (p *pass) load(what string, list func(context.Context, int) ([]Item, error), limit int) ([]Item, error) {
+	if err := p.ctx.Err(); err != nil {
+		return nil, err
+	}
+	items, err := list(p.ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("load %s: %w", what, err)
+	}
+	return items, nil
+}
+
+// send submits rows. blocked means ETA refused access or asked to slow down, so
+// the pass must not poll either.
+func (p *pass) send(items []Item) (blocked bool, err error) {
 	r := p.r
 	if err := p.ctx.Err(); err != nil {
 		return false, err
 	}
-	items, err := r.Store.Due(p.ctx, positive(r.DueLimit, 500))
-	if err != nil {
-		return false, fmt.Errorf("load due rows: %w", err)
-	}
+	defer func() {
+		if e := p.release(); e != nil {
+			err = errors.Join(err, e)
+		}
+	}()
 	ready, blocked, err := p.collect(items)
 	if err != nil || blocked {
 		return blocked, err
@@ -257,20 +458,24 @@ func (p *pass) send() (blocked bool, err error) {
 		}
 		switch {
 		case out.split:
-			singles := make([][]Item, len(batch))
-			for i := range batch {
-				singles[i] = batch[i : i+1]
+			singles := make([][]Item, len(out.resend))
+			for i := range out.resend {
+				singles[i] = out.resend[i : i+1]
 			}
-			batches = append(singles, batches...)
+			if out.stop {
+				batches = singles
+			} else {
+				batches = append(singles, batches...)
+			}
 		case out.fail == nil:
-			if out.deferred && r.Ordered {
+			if out.stop || out.deferred && r.Ordered {
 				return false, nil
 			}
 		case out.fail.holdsAll():
 			if !r.Ordered { // in Ordered mode the first deferred row blocks the rest
 				for _, rest := range batches {
 					for _, it := range rest {
-						if err := p.later(it, it.Attempts, out.fail.delay, problem(out.fail.code, out.err)); err != nil {
+						if err := p.later(it, it.Attempts, out.fail.delay, problem(out.fail.code, out.err)); err != nil && !lost(err) {
 							return true, err
 						}
 					}
@@ -284,30 +489,50 @@ func (p *pass) send() (blocked bool, err error) {
 	return false, nil
 }
 
-// collect looks up rows that may already have arrived, prepares missing bodies
-// and returns the rows to send, in order.
+// collect claims rows, looks up those that may already have arrived, prepares
+// missing bodies and returns the rows to send, in order. In Ordered mode a row
+// that cannot be had or saved ends the list.
 func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 	r := p.r
 	limits := r.limits()
 	lookuper, canLookup := r.Transport.(Lookuper)
 	now := r.now()
 	held := false // Prepare reported a problem of every row
+	wanted := func(it Item) bool {
+		return (it.Status == "" || it.Status == Pending) && (p.direct || !it.NextAttempt.After(now))
+	}
 	for i, it := range items {
 		if err := p.ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		if it.Status == "" {
-			it.Status = Pending
+		if !p.direct { // Submit's items are only IDs until claimed
+			if it.Status != "" && it.Status != Pending {
+				continue
+			}
+			if !wanted(it) {
+				if r.Ordered {
+					break
+				}
+				continue
+			}
+			if held && len(it.Body) == 0 && it.Attempts == 0 {
+				if r.Ordered {
+					break
+				}
+				continue
+			}
 		}
-		if it.Status != Pending {
-			continue
+		it, ok, err := p.claim(it)
+		if err != nil {
+			return nil, false, err
 		}
-		if it.NextAttempt.After(now) {
+		if !ok || !wanted(it) {
 			if r.Ordered {
 				break
 			}
 			continue
 		}
+		it.Status = Pending
 		if it.Attempts > 0 && canLookup {
 			if err := p.pace(); err != nil {
 				return nil, false, err
@@ -315,7 +540,11 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 			state, err := lookuper.Lookup(p.ctx, it)
 			switch {
 			case err == nil:
-				if err := p.found(it, state); err != nil {
+				if err := p.found(it, state); lost(err) {
+					if r.Ordered {
+						return ready, false, nil
+					}
+				} else if err != nil {
 					return nil, false, err
 				}
 				continue
@@ -329,17 +558,29 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 					f.code, f.delay = CodeLookupFailed, positive(f.delay, positive(r.RetryDelay, time.Minute))
 				}
 				p.report.Failures = append(p.report.Failures, err)
-				if err2 := p.later(it, it.Attempts, f.delay, problem(f.code, err)); err2 != nil {
+				if err2 := p.later(it, it.Attempts, f.delay, problem(f.code, err)); err2 != nil && !lost(err2) {
 					return nil, false, err2
 				}
 				if f.holdsAll() {
 					if !r.Ordered {
-						for _, rest := range append(ready, items[i+1:]...) {
-							if rest.Status != "" && rest.Status != Pending || rest.NextAttempt.After(now) {
+						for _, rest := range ready {
+							if err2 := p.later(rest, rest.Attempts, f.delay, problem(f.code, err)); err2 != nil && !lost(err2) {
+								return nil, true, err2
+							}
+						}
+						for _, rest := range items[i+1:] {
+							if !wanted(rest) {
+								continue
+							}
+							rest, ok, err2 := p.claim(rest)
+							if err2 != nil {
+								return nil, true, err2
+							}
+							if !ok || !wanted(rest) {
 								continue
 							}
 							rest.Status = Pending
-							if err2 := p.later(rest, rest.Attempts, f.delay, problem(f.code, err)); err2 != nil {
+							if err2 := p.later(rest, rest.Attempts, f.delay, problem(f.code, err)); err2 != nil && !lost(err2) {
 								return nil, true, err2
 							}
 						}
@@ -352,7 +593,8 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 				continue
 			}
 		}
-		if len(it.Body) == 0 {
+		rebuild := r.RebuildUnsent && it.Attempts == 0 && !held
+		if len(it.Body) == 0 || rebuild {
 			if held {
 				if r.Ordered {
 					return ready, false, nil
@@ -371,7 +613,11 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 			held = errors.As(err, &hold)
 			switch {
 			case !held && errors.As(err, &fields):
-				if err := p.invalid(it, it.Attempts, fields); err != nil {
+				if err := p.invalid(it, it.Attempts, fields); lost(err) {
+					if r.Ordered {
+						return ready, false, nil
+					}
+				} else if err != nil {
 					return nil, false, err
 				}
 				continue
@@ -383,7 +629,7 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 				if held {
 					code = CodeHeld
 				}
-				if err2 := p.later(it, it.Attempts, positive(r.AuthDelay, 15*time.Minute), problem(code, err)); err2 != nil {
+				if err2 := p.later(it, it.Attempts, positive(r.AuthDelay, 15*time.Minute), problem(code, err)); err2 != nil && !lost(err2) {
 					return nil, false, err2
 				}
 				if r.Ordered {
@@ -395,7 +641,11 @@ func (p *pass) collect(items []Item) (ready []Item, blocked bool, err error) {
 		}
 		if len(it.Body)+limits.Envelope > limits.Bytes {
 			msg := fmt.Errorf("the document is %d bytes; a submission holds %d", len(it.Body), limits.Bytes-limits.Envelope)
-			if err := p.invalid(it, it.Attempts, problem(CodeTooLarge, msg)); err != nil {
+			if err := p.invalid(it, it.Attempts, problem(CodeTooLarge, msg)); lost(err) {
+				if r.Ordered {
+					return ready, false, nil
+				}
+			} else if err != nil {
 				return nil, false, err
 			}
 			continue
@@ -412,7 +662,7 @@ func (p *pass) found(it Item, s State) error {
 		status = Submitted
 	}
 	u := Update{Status: status, Attempts: it.Attempts, Errors: s.Errors, UUID: s.UUID, LongID: s.LongID,
-		SubmissionUUID: s.SubmissionUUID, Checked: true}
+		SubmissionUUID: s.SubmissionUUID, Checked: true, Cancellation: s.Cancellation, Rejection: s.Rejection}
 	if status == Submitted {
 		u.NextAttempt = p.r.now().Add(orDefault(p.r.PollAfter, 30*time.Second))
 	}
@@ -420,29 +670,58 @@ func (p *pass) found(it Item, s State) error {
 }
 
 type outcome struct {
-	split    bool     // resend the batch one by one
+	split    bool     // resend one by one
+	resend   []Item   // the rows to resend
+	stop     bool     // send no later rows (Ordered, after a lost claim)
 	deferred bool     // some row was put off
 	fail     *failure // the request failed
 	err      error
 }
 
-// submit records the attempt, sends one batch and stores the answer.
+// submit records the attempt, sends one batch and stores the answer. A row
+// whose claim is gone is left out.
 func (p *pass) submit(batch []Item) (outcome, error) {
 	r := p.r
 	// The body and the attempt are stored first: if the answer is lost, the
 	// next pass looks the document up and resends these same bytes.
-	sent := make([]Item, len(batch))
-	for i, it := range batch {
-		if err := p.save(it, Update{Status: Pending, Attempts: it.Attempts + 1, Body: it.Body}); err != nil {
+	var kept, sent []Item
+	stop := false
+	for _, it := range batch {
+		err := p.save(it, Update{Status: Pending, Attempts: it.Attempts + 1, Body: it.Body, ClaimUntil: p.until()})
+		if lost(err) {
+			if stop = r.Ordered; stop {
+				break
+			}
+			continue
+		}
+		if err != nil {
 			return outcome{}, err
 		}
-		sent[i] = it
-		sent[i].Attempts++
+		kept = append(kept, it)
+		it.Attempts++
+		sent = append(sent, it)
+	}
+	if len(sent) == 0 {
+		return outcome{stop: stop}, nil
 	}
 	if err := p.ctx.Err(); err != nil {
 		return outcome{}, err
 	}
+	out, err := p.deliver(kept, sent)
+	out.stop = out.stop || stop || r.Ordered && p.lost
+	return out, err
+}
+
+// deliver makes the request. batch holds the rows as they were and sent the
+// same rows with this attempt counted.
+func (p *pass) deliver(batch, sent []Item) (outcome, error) {
+	r := p.r
 	p.report.Sent += len(batch)
+	if p.claimer != nil {
+		for _, it := range sent {
+			p.sending[it.ID] = true
+		}
+	}
 	results, err := r.Transport.Submit(p.ctx, sent)
 	if err != nil {
 		if p.ctx.Err() != nil {
@@ -453,15 +732,26 @@ func (p *pass) submit(batch []Item) (outcome, error) {
 		if f.rowFault() {
 			if len(batch) > 1 {
 				// Nothing was accepted; undo the attempt before resending singly.
+				out := outcome{split: true}
 				for _, it := range batch {
-					if err := p.save(it, Update{Status: Pending, Attempts: it.Attempts}); err != nil {
+					err := p.save(it, Update{Status: Pending, Attempts: it.Attempts, ClaimUntil: p.until()})
+					switch {
+					case lost(err):
+						out.stop = out.stop || r.Ordered
+						if err := p.after(err); err != nil {
+							return outcome{}, err
+						}
+					case err != nil:
 						return outcome{}, err
+					case !out.stop:
+						out.resend = append(out.resend, it)
 					}
 				}
-				return outcome{split: true}, nil
+				return out, nil
 			}
 			it := batch[0]
-			return p.refuse(it, it.Attempts+1, Update{Errors: problem(CodeRefused, err), Attempts: it.Attempts})
+			out, err2 := p.refuse(it, it.Attempts+1, Update{Errors: problem(CodeRefused, err), Attempts: it.Attempts})
+			return out, p.after(err2)
 		}
 		for _, it := range batch {
 			attempts := it.Attempts + 1
@@ -476,7 +766,7 @@ func (p *pass) submit(batch []Item) (outcome, error) {
 					delay = max(delay, ae.RetryAfter)
 				}
 			}
-			if err2 := p.later(it, attempts, delay, problem(f.code, err)); err2 != nil {
+			if err2 := p.after(p.later(it, attempts, delay, problem(f.code, err))); err2 != nil {
 				return outcome{}, err2
 			}
 		}
@@ -513,7 +803,7 @@ func (p *pass) submit(batch []Item) (outcome, error) {
 				problem(CodeMissing, errors.New("ETA did not report this document")))
 		}
 		// Keep saving the other answers when one row fails.
-		saveErr = errors.Join(saveErr, err)
+		saveErr = errors.Join(saveErr, p.after(err))
 	}
 	return out, saveErr
 }
@@ -552,22 +842,11 @@ func (p *pass) refuse(it Item, attempts int, u Update) (outcome, error) {
 	return out, p.later(it, attempts, f.delay, problem(f.code, err))
 }
 
-func (p *pass) poll() error {
+// poll asks ETA about rows and records the answers.
+func (p *pass) poll(due []Item) error {
 	r := p.r
 	if err := p.ctx.Err(); err != nil {
 		return err
-	}
-	limit := positive(r.PollLimit, 20)
-	items, err := r.Store.ToPoll(p.ctx, limit)
-	if err != nil {
-		return fmt.Errorf("load rows to poll: %w", err)
-	}
-	now := r.now()
-	due := items[:0:0]
-	for _, it := range items {
-		if it.Status != Pending && !it.NextAttempt.After(now) && len(due) < limit {
-			due = append(due, it)
-		}
 	}
 	for i, it := range due {
 		if err := p.pace(); err != nil {
@@ -584,13 +863,13 @@ func (p *pass) poll() error {
 			// A missing document is this row's problem; a refusal of access is everyone's.
 			if f.holdsAll() && f.kind != eta.KindNotFound {
 				for _, rest := range due[i:] {
-					if err2 := p.later(rest, rest.Attempts, f.delay, problem(f.code, err)); err2 != nil {
+					if err2 := p.after(p.later(rest, rest.Attempts, f.delay, problem(f.code, err))); err2 != nil {
 						return err2
 					}
 				}
 				return nil
 			}
-			if err2 := p.later(it, it.Attempts, retry, problem(CodeStatusFailed, err)); err2 != nil {
+			if err2 := p.after(p.later(it, it.Attempts, retry, problem(CodeStatusFailed, err))); err2 != nil {
 				return err2
 			}
 			continue
@@ -602,11 +881,11 @@ func (p *pass) poll() error {
 			status = state.Status
 		}
 		u := Update{Status: status, Attempts: it.Attempts, Errors: state.Errors, UUID: state.UUID, LongID: state.LongID,
-			SubmissionUUID: state.SubmissionUUID, Checked: true}
+			SubmissionUUID: state.SubmissionUUID, Checked: true, Cancellation: state.Cancellation, Rejection: state.Rejection}
 		if status == Submitted {
 			u.NextAttempt = r.now().Add(orDefault(r.PollAfter, 30*time.Second))
 		}
-		if err := p.save(it, u); err != nil {
+		if err := p.after(p.save(it, u)); err != nil {
 			return err
 		}
 	}

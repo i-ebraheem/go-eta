@@ -157,21 +157,21 @@ pending -> submitted -> valid | invalid | rejected | cancelled
 ```
 
 - **Receipts:** set `Ordered: true`, store the built body with the row, and use `receipt.Transport`.
-- **Invoices:** use `invoice.Transport`. You may store the row without a body and give the runner a `Prepare` function that builds and signs it. Return `eta.FieldErrors` only for problems of that document, or every row turns invalid. Wrap problems of every row (settings, the signer, an expired certificate) in `queue.Hold`: the runner puts that row off, prepares no other in that pass and still sends the rows that have a body. A plain error is retried for every row, which a token with a wrong PIN does not survive. `Prepare` runs only while a row has no stored body, so nothing has been sent for it; the issue time must not be in the future. When you reset a refused row to rebuild it, use a new issue time, so that a lookup can tell the two apart.
+- **Invoices:** use `invoice.Transport`. You may store the row without a body and give the runner a `Prepare` function that builds and signs it. Return `eta.FieldErrors` only for problems of that document, or every row turns invalid. Wrap problems of every row (settings, the signer, an expired certificate) in `queue.Hold`: the runner puts that row off, prepares no other in that pass and still sends the rows that have a body. A plain error is retried for every row, which a token with a wrong PIN does not survive. `Prepare` runs only while a row has no stored body, so nothing has been sent for it; the issue time must not be in the future. When you reset a refused row to rebuild it, use a new issue time, so that a lookup can tell the two apart. With `RebuildUnsent`, see [Resend or rebuild](#resend-or-rebuild).
 
 **Never re-marshal a stored body.** The bytes hashed are the bytes stored are the bytes sent.
 
 ### Writing a Store
 
-You implement three methods over your own table. You insert the rows yourself, in the transaction that records the sale or invoice.
+You implement three methods over your own table, and two more if [several processes](#several-processes) share it. You insert the rows yourself, in the transaction that records the sale or invoice.
 
 | Method | Return or write |
 |---|---|
 | `Due` | Pending rows, oldest first. Ordered mode: include rows not yet due, in chain order. Otherwise leave them out. |
-| `ToPoll` | Submitted rows, plus valid or cancelled ones you still watch, longest unchecked first. |
-| `Save` | Always `Status`, `Attempts`, `NextAttempt`, `Errors`. `Body`, `UUID`, `LongID`, `SubmissionUUID` only when non-empty. It must be durable on return. |
+| `ToPoll` | Submitted rows, plus valid or cancelled ones you still watch, longest unchecked first. Keep watching a row whose cancellation or rejection is `requested`. |
+| `Save` | Always `Status`, `Attempts`, `NextAttempt`, `Errors`. `Body`, `UUID`, `LongID`, `SubmissionUUID` only when non-empty; `Cancellation` and `Rejection` only when `Checked`. It must be durable on return. |
 
-`Body` must come back byte for byte: use a blob, not a JSON column that reformats it. One `Runner` keeps its own passes apart, but nothing stops a second runner or process over the same rows: run only one.
+`Body` must come back byte for byte: use a blob, not a JSON column that reformats it. One `Runner` keeps its own passes apart; without a `queue.Claimer` nothing stops a second runner or process over the same rows, so run only one.
 
 **With an ORM (such as GORM):** update named columns or a map in `Save`, because struct updates often skip zero values (`Attempts` 0, a zero `NextAttempt`, no errors). Do not call `RunOnce` inside a transaction.
 
@@ -179,14 +179,17 @@ You implement three methods over your own table. You insert the rows yourself, i
 
 <!-- from: queue/example_test.go -->
 ```go
-// sqlStore is a queue.Store over one table with database/sql. It works with a
-// pool of one connection: every method finishes its statement before returning.
+// sqlStore is a queue.Store and queue.Claimer over one table with database/sql,
+// so several processes may work on it. It works with a pool of one connection:
+// every method finishes its statement before returning.
 //
 //	CREATE TABLE eta_rows (
 //	  id TEXT PRIMARY KEY, seq INTEGER NOT NULL, status TEXT NOT NULL,
 //	  body BLOB, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL,
 //	  uuid TEXT NOT NULL, long_id TEXT NOT NULL, submission_uuid TEXT NOT NULL,
-//	  errors TEXT NOT NULL, checked_at INTEGER NOT NULL)
+//	  errors TEXT NOT NULL, checked_at INTEGER NOT NULL,
+//	  cancel_phase TEXT NOT NULL, reject_phase TEXT NOT NULL,
+//	  claim_owner TEXT NOT NULL, claim_until INTEGER NOT NULL)
 type sqlStore struct{ db *sql.DB }
 
 const columns = `id, status, body, attempts, next_attempt, uuid, long_id, submission_uuid`
@@ -219,41 +222,119 @@ func (s sqlStore) rows(ctx context.Context, query string, args ...any) ([]queue.
 	return out, rows.Err()
 }
 
-// Due is for receipts (queue.Runner.Ordered): rows not yet due are included, in
-// chain order. For invoices add "AND next_attempt <= ?".
+// Due is for receipts (queue.Runner.Ordered): rows not yet due and rows claimed
+// by others are included, in chain order. For invoices add
+// "AND next_attempt <= ?".
 func (s sqlStore) Due(ctx context.Context, limit int) ([]queue.Item, error) {
 	return s.rows(ctx, `SELECT `+columns+` FROM eta_rows WHERE status = 'pending' ORDER BY seq LIMIT ?`, limit)
 }
 
-// ToPoll also watches valid rows for three days, in case ETA rejects them.
+// ToPoll also watches valid rows for three days, in case ETA rejects them, and
+// for as long as a cancellation or rejection is open.
 func (s sqlStore) ToPoll(ctx context.Context, limit int) ([]queue.Item, error) {
 	since := millis(time.Now().Add(-72 * time.Hour))
 	return s.rows(ctx, `SELECT `+columns+` FROM eta_rows
-		WHERE status = 'submitted' OR (status = 'valid' AND checked_at > ?)
+		WHERE status = 'submitted' OR (status = 'valid'
+			AND (checked_at > ? OR cancel_phase = 'requested' OR reject_phase = 'requested'))
 		ORDER BY checked_at LIMIT ?`, since, limit)
 }
 
+// Claim takes a pending row that no one else holds. The UPDATE is what makes it
+// atomic. Every process must use the same clock.
+func (s sqlStore) Claim(ctx context.Context, id, owner string, until time.Time) (queue.Item, bool, error) {
+	_, err := s.db.ExecContext(ctx, `UPDATE eta_rows SET claim_owner = ?, claim_until = ?
+		WHERE id = ? AND status = 'pending' AND (claim_owner IN ('', ?) OR claim_until <= ?)`,
+		owner, millis(until), id, owner, millis(time.Now()))
+	if err != nil {
+		return queue.Item{}, false, err
+	}
+	rows, err := s.rows(ctx, `SELECT `+columns+` FROM eta_rows
+		WHERE id = ? AND status = 'pending' AND claim_owner = ?`, id, owner)
+	if err != nil || len(rows) == 0 {
+		return queue.Item{}, false, err
+	}
+	return rows[0], true, nil
+}
+
+func (s sqlStore) Release(ctx context.Context, id, owner string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE eta_rows SET claim_owner = '', claim_until = 0
+		WHERE id = ? AND claim_owner = ?`, id, owner)
+	return err
+}
+
+// Save writes a claimed row only while the claim is still the Update's Owner.
+// Without an Owner it comes from polling and leaves pending rows alone.
 func (s sqlStore) Save(ctx context.Context, id string, u queue.Update) error {
 	problems, err := json.Marshal(u.Errors)
 	if err != nil {
 		return err
 	}
-	var body, checked any // NULL keeps the stored value
+	var body, checked, cancel, reject any // NULL keeps the stored value
 	if len(u.Body) > 0 {
 		body = u.Body
 	}
 	if u.Checked {
 		checked = millis(u.At)
+		cancel, reject = string(u.Cancellation.Phase), string(u.Rejection.Phase)
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE eta_rows SET status = ?, attempts = ?, next_attempt = ?, errors = ?,
+	owner := u.Owner
+	if u.ClaimUntil.IsZero() {
+		owner = "" // the claim ends with this write
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE eta_rows SET status = ?, attempts = ?, next_attempt = ?, errors = ?,
 		body = COALESCE(?, body), checked_at = COALESCE(?, checked_at),
 		uuid = COALESCE(NULLIF(?, ''), uuid), long_id = COALESCE(NULLIF(?, ''), long_id),
-		submission_uuid = COALESCE(NULLIF(?, ''), submission_uuid) WHERE id = ?`,
+		submission_uuid = COALESCE(NULLIF(?, ''), submission_uuid),
+		cancel_phase = COALESCE(?, cancel_phase), reject_phase = COALESCE(?, reject_phase),
+		claim_owner = ?, claim_until = ?
+		WHERE id = ? AND (claim_owner = ? AND ? <> '' OR ? = '' AND status <> 'pending')`,
 		string(u.Status), u.Attempts, millis(u.NextAttempt), string(problems),
-		body, checked, u.UUID, u.LongID, u.SubmissionUUID, id)
+		body, checked, u.UUID, u.LongID, u.SubmissionUUID, cancel, reject,
+		owner, millis(u.ClaimUntil), id, u.Owner, u.Owner, u.Owner)
+	if err != nil || u.Owner == "" {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		err = queue.ErrClaimLost
+	}
 	return err
 }
 ```
+
+### Several processes
+
+A store that also implements `queue.Claimer` can be shared. The runner claims each row just before it looks it up, prepares it or sends it, and works on the row as `Claim` returns it.
+
+- `Claim` atomically takes a `Pending` row that no other owner holds a live claim on. `Release` gives the claim back and changes nothing else.
+- A `Save` with an `Owner` writes only if the row's claim is still that owner's, and returns `queue.ErrClaimLost` otherwise, also when the claim was released since. A non-zero `ClaimUntil` keeps the claim; zero releases it. A `Save` without an `Owner` comes from polling, which takes no claim.
+- In `Ordered` mode `Due` must still return the rows others have claimed. A runner stops at a row it does not get, so nothing overtakes.
+- A claim lasts `Runner.ClaimFor`, 10 minutes by default, and is renewed just before sending. Keep it well above your HTTP timeout: a row whose claim ran out during a request may be sent by another process before ETA can report the first send. Compute and compare claim times on one clock.
+
+A pass that made a request and could not save a row's outcome (a cancelled context, a store failure) leaves that row's claim to run out, so that nothing looks it up before ETA can have indexed the send. A crashed process leaves its claims to run out. The next holder of a row that may have been sent (`Attempts` above zero) looks it up first.
+
+**Dequeuing.** Delete or locally cancel a row, in one transaction, only if it is `Pending`, unclaimed and `Attempts` is zero; otherwise ETA may hold the document. Without a `Claimer` there is nothing to show that a running pass has the row, so also make sure none is running.
+
+### One document now
+
+`Runner.Submit(ctx, item)` sends just the given rows, whatever their `NextAttempt`. It needs a `Claimer` store, so that an item loaded a moment ago is not sent again, and it is refused on `Ordered` runners. `Runner.Refresh(ctx, item)` asks ETA about just the given rows, whatever their `NextAttempt` and `PollLimit`; pass them as just loaded. Both return `queue.ErrBusy` while the same runner is in a pass.
+
+### Resend or rebuild
+
+A stored body is resent as it is. With `Runner.RebuildUnsent`, a row whose `Attempts` is zero is instead given to `Prepare` again, so it gets a new issue time and the current settings. That is a row never sent, or one ETA clearly refused to take (bad request, access refused, 429). Once a send may have arrived the bytes never change. After a `Hold`, the other rows are sent as stored. It needs `Prepare`, is refused on `Ordered` runners, and assumes that every send of these rows goes through the runner: do not turn it on if you also upload stored bodies by hand.
+
+### Cancellation and rejection
+
+The issuer may cancel a valid invoice and the receiver may reject it, and the other party has a window to decline. `invoice.Transport` reports where each request is in `Update.Cancellation` and `Update.Rejection`, decided from the dates ETA gives:
+
+| `Phase` | Meaning | `Status` |
+|---|---|---|
+| empty | No request | `valid` |
+| `requested` | Open; `FinalAt` says when it takes effect, if known | `valid` |
+| `declined` | The other party declined | `valid` |
+| `final` | It took effect | `cancelled` or `rejected` |
+
+`Status` is `cancelled` or `rejected` only when final: ETA says so, there is no standing decline, and any window it names has passed by ETA's clock. Anything unreadable counts as still open. A `submitted` or `invalid` document keeps that status. Receipts report no phases.
 
 ## Making ETA optional in an application
 
@@ -289,6 +370,7 @@ Also unconfirmed, with no switch:
 - Token requests, including the point-of-sale headers.
 - How the document search matches, how soon it indexes, and how it ends a result. A lost invoice submission is resolved through it: an answer that is not clearly complete defers the row instead of resending.
 - Response shapes of the receipt, code and document type endpoints.
+- What an invoice's `status` says while a cancellation or rejection can still be declined, and the format of its request dates. The SDK contradicts itself on the first, so the dates decide.
 - Tax bases: invoices include T3 in the T2 base (as the SDK's sample invoice does), receipts do not (as its calculation page says). T4 is taken on the net less item discounts, from the samples.
 
 ## Moving from decimal or float money
