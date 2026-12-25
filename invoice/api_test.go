@@ -395,3 +395,58 @@ func TestEmptyAnswersAreErrors(t *testing.T) {
 		}
 	}
 }
+
+// pagedSearch answers one search page per given body, the continuation token
+// naming the next.
+func pagedSearch(t *testing.T, pages ...string) *eta.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/connect/token" {
+			_, _ = io.WriteString(w, `{"access_token":"token","expires_in":3600}`)
+			return
+		}
+		n, _ := strconv.Atoi(r.URL.Query().Get("continuationToken"))
+		next := strconv.Itoa(n + 1)
+		if n == len(pages)-1 {
+			next = invoice.SearchEnd
+		}
+		_, _ = io.WriteString(w, `{"result":[`+pages[n]+`],"metadata":{"continuationToken":"`+next+`"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := eta.New(eta.Options{Endpoints: eta.Endpoints{Identity: srv.URL, API: srv.URL}, ClientID: "cid",
+		ClientSecret: "secret", MinInterval: -1, SearchInterval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A match of unknown status does not hide a valid or submitted one further on.
+func TestLookupReadsPastAnUnknownStatus(t *testing.T) {
+	body := []byte(`{"internalID":"A","dateTimeIssued":"2026-01-01T10:00:00Z","issuer":{"id":"1"}}`)
+	row := func(uuid, status string) string {
+		return `{"uuid":"` + uuid + `","internalId":"A","issuerId":"1","dateTimeIssued":"2026-01-01T10:00:00Z","status":"` +
+			status + `"}`
+	}
+	lookup := func(pages ...string) (queue.State, error) {
+		return invoice.Transport{Client: pagedSearch(t, pages...)}.Lookup(context.Background(), queue.Item{Body: body})
+	}
+	for _, tc := range []struct {
+		pages []string
+		uuid  string
+	}{
+		{[]string{row("new", "Novel"), row("live", "Valid")}, "live"},
+		{[]string{row("new", "Novel"), "", row("live", "Submitted")}, "live"},
+		{[]string{row("new", "Novel"), row("gone", "Cancelled")}, "new"},
+		{[]string{row("new", "Novel"), ""}, "new"},
+	} {
+		if st, err := lookup(tc.pages...); err != nil || st.UUID != tc.uuid {
+			t.Errorf("%v: %+v %v", tc.pages, st, err)
+		}
+	}
+	// What cannot be read further on still leaves the search inconclusive.
+	bad := strings.Replace(row("x", "Valid"), `"issuerId":"1",`, "", 1)
+	if st, err := lookup(row("new", "Novel"), bad); err == nil || errors.Is(err, queue.ErrNotFound) {
+		t.Errorf("%+v %v", st, err)
+	}
+}

@@ -223,7 +223,8 @@ const (
 // answer leaves none to ask about. ETA does not document exact matching, so
 // the internal ID, issuer and issue time are all compared. A match is that
 // document whatever its status, including invalid and cancelled; of several,
-// a valid or submitted one wins. A search result carries no cancellation or
+// a valid or submitted one wins, so pages are read until one is found or the
+// search ends. A search result carries no cancellation or
 // rejection dates, so those of a cancelled, rejected or invalid match are read
 // from its details before answering. ErrNotFound comes only from a complete,
 // well-formed answer: anything else is an error, which defers the row. Not
@@ -270,7 +271,7 @@ func (t Transport) Lookup(ctx context.Context, item queue.Item) (queue.State, er
 				best = st
 			}
 		}
-		if best.UUID != "" && rank(best.Status) >= rank("") {
+		if best.UUID != "" && rank(best.Status) >= rank(queue.Submitted) {
 			return best, nil
 		}
 		switch next := page.Metadata.ContinuationToken; next {
