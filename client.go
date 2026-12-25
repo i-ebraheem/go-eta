@@ -390,13 +390,13 @@ func (c *Client) requestToken(ctx context.Context) (string, time.Time, error) {
 	c.noteDate(resp)
 	body, err := readCapped(resp.Body, maxTokenBytes)
 	if resp.StatusCode != http.StatusOK {
-		ae := c.apiError(resp, body, "")
+		ae := c.apiError(resp, body, "", err)
 		ae.Token = true
 		var oe struct {
 			Error string `json:"error"`
 			Desc  string `json:"error_description"`
 		}
-		if json.Unmarshal(body, &oe) == nil && oe.Error != "" {
+		if err == nil && json.Unmarshal(body, &oe) == nil && oe.Error != "" {
 			ae.Code, ae.Message = c.redact(oe.Error, ""), c.redact(oe.Desc, "")
 		}
 		return "", zero, ae
@@ -491,7 +491,7 @@ func (c *Client) DoRaw(ctx context.Context, method, path string, body []byte, ac
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return nil, c.apiError(resp, raw, tok)
+			return nil, c.apiError(resp, raw, tok, readErr)
 		}
 		if readErr != nil {
 			return nil, fmt.Errorf("ETA API: %w", c.clean(readErr))
@@ -582,9 +582,15 @@ func (c *Client) clean(err error) error {
 	return err
 }
 
-func (c *Client) apiError(resp *http.Response, raw []byte, token string) *APIError {
+// apiError builds the error of a non-2xx answer. A body that was not read whole
+// (readErr) is dropped: it could end in half a secret, which redact misses.
+func (c *Client) apiError(resp *http.Response, raw []byte, token string, readErr error) *APIError {
 	ae := &APIError{Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), c.now()),
 		CorrelationID: c.redact(resp.Header.Get("correlationId"), token)}
+	if readErr != nil {
+		ae.Message = "the error body could not be read whole"
+		return ae
+	}
 	var env struct {
 		Error *ErrorDetail `json:"error"`
 	}

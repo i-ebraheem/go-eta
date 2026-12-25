@@ -68,7 +68,7 @@ type APIError struct {
 	Message    string
 	Target     string
 	Details    []ErrorDetail
-	Body       string // at most the first 4 KB
+	Body       string // at most the first 4 KB; empty when not read whole
 	RetryAfter time.Duration
 	Token      bool // answered by the identity service to a token request
 	// CorrelationID is ETA's correlationId response header, to quote when
