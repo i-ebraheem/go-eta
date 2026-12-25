@@ -205,6 +205,11 @@ type State struct {
 type Transport interface {
 	// Submit sends the stored bodies in one request. Items it does not mention
 	// in the results are retried later.
+	//
+	// With an error, the results may hold items the Transport refused itself
+	// and did not put in the request. The runner settles those that are not
+	// Accepted as refused, without counting this attempt, and ignores the
+	// rest; every other item is treated as part of the failed request.
 	Submit(ctx context.Context, items []Item) ([]Result, error)
 	// Status asks about an accepted document.
 	Status(ctx context.Context, item Item) (State, error)

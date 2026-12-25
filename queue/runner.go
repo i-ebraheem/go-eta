@@ -729,29 +729,43 @@ func (p *pass) deliver(batch, sent []Item) (outcome, error) {
 		}
 		f := r.classify(err)
 		p.report.Failures = append(p.report.Failures, err)
+		// The rows the transport refused itself were not in the request.
+		batch, ahead, own, saveErr := p.settleRefused(batch, results)
+		if own.fail != nil && own.fail.holdsAll() { // their lookup says to stop
+			f.code, f.delay, f.kind, err = own.fail.code, own.fail.delay, own.fail.kind, own.err
+		}
 		if f.rowFault() {
+			if len(batch) == 0 {
+				return own, saveErr
+			}
 			if len(batch) > 1 {
 				// Nothing was accepted; undo the attempt before resending singly.
-				out := outcome{split: true}
+				out := outcome{split: true, deferred: own.deferred}
 				for _, it := range batch {
 					err := p.save(it, Update{Status: Pending, Attempts: it.Attempts, ClaimUntil: p.until()})
 					switch {
 					case lost(err):
 						out.stop = out.stop || r.Ordered
 						if err := p.after(err); err != nil {
-							return outcome{}, err
+							return outcome{}, errors.Join(saveErr, err)
 						}
 					case err != nil:
-						return outcome{}, err
+						return outcome{}, errors.Join(saveErr, err)
 					case !out.stop:
 						out.resend = append(out.resend, it)
 					}
 				}
-				return out, nil
+				// In Ordered, no row may overtake a refused one left pending.
+				if r.Ordered && ahead < len(batch) {
+					out.stop, out.resend = true, out.resend[:min(ahead, len(out.resend))]
+				}
+				return out, saveErr
 			}
 			it := batch[0]
-			out, err2 := p.refuse(it, it.Attempts+1, Update{Errors: problem(CodeRefused, err), Attempts: it.Attempts})
-			return out, p.after(err2)
+			out, err2 := p.refuse(it, it.Attempts > 0, it.Attempts+1,
+				Update{Errors: problem(CodeRefused, err), Attempts: it.Attempts})
+			out.deferred = out.deferred || own.deferred
+			return out, errors.Join(saveErr, p.after(err2))
 		}
 		for _, it := range batch {
 			attempts := it.Attempts + 1
@@ -767,10 +781,10 @@ func (p *pass) deliver(batch, sent []Item) (outcome, error) {
 				}
 			}
 			if err2 := p.after(p.later(it, attempts, delay, problem(f.code, err))); err2 != nil {
-				return outcome{}, err2
+				return outcome{}, errors.Join(saveErr, err2)
 			}
 		}
-		return outcome{deferred: true, fail: &f, err: err}, nil
+		return outcome{deferred: true, fail: &f, err: err}, saveErr
 	}
 
 	byID := map[string]Result{}
@@ -787,12 +801,9 @@ func (p *pass) deliver(batch, sent []Item) (outcome, error) {
 			err = p.save(it, Update{Status: Submitted, Attempts: it.Attempts, UUID: res.UUID, LongID: res.LongID,
 				SubmissionUUID: res.SubmissionUUID, NextAttempt: r.now().Add(orDefault(r.PollAfter, 30*time.Second))})
 		case ok && !res.Accepted:
-			errs := res.Errors
-			if len(errs) == 0 {
-				errs = []eta.FieldError{{Code: CodeRejected, Message: "refused by ETA without a reason"}}
-			}
 			var o outcome
-			o, err = p.refuse(it, it.Attempts, Update{Errors: errs, Attempts: it.Attempts, SubmissionUUID: res.SubmissionUUID})
+			o, err = p.refuse(it, it.Attempts > 1, it.Attempts,
+				Update{Errors: reasons(res), Attempts: it.Attempts, SubmissionUUID: res.SubmissionUUID})
 			out.deferred = out.deferred || o.deferred
 			if o.fail != nil {
 				out.fail, out.err = o.fail, o.err
@@ -808,14 +819,59 @@ func (p *pass) deliver(batch, sent []Item) (outcome, error) {
 	return out, saveErr
 }
 
+// reasons is why a result refuses its row.
+func reasons(res Result) []eta.FieldError {
+	if len(res.Errors) == 0 {
+		return []eta.FieldError{{Code: CodeRejected, Message: "refused without a reason"}}
+	}
+	return res.Errors
+}
+
+// settleRefused records the rows of a failed call that the Transport refused
+// itself: they were not in the request, so this attempt does not count, and
+// batch holds them as they were before it. It returns the other rows, how many
+// of those precede the first refused row left pending or lost (all of them
+// when none is), and what the refusals' lookups met.
+func (p *pass) settleRefused(batch []Item, results []Result) (rest []Item, ahead int, out outcome, err error) {
+	refused := map[string]Result{}
+	for _, res := range results {
+		if !res.Accepted {
+			refused[res.ID] = res
+		}
+	}
+	ahead = -1
+	for _, it := range batch {
+		res, ok := refused[it.ID]
+		if !ok {
+			rest = append(rest, it)
+			continue
+		}
+		p.report.Sent--
+		o, saved := p.refuse(it, it.Attempts > 0, it.Attempts,
+			Update{Errors: reasons(res), Attempts: it.Attempts, SubmissionUUID: res.SubmissionUUID})
+		if (o.deferred || lost(saved)) && ahead < 0 {
+			ahead = len(rest)
+		}
+		out.deferred = out.deferred || o.deferred
+		if o.fail != nil {
+			out.fail, out.err = o.fail, o.err
+		}
+		err = errors.Join(err, p.after(saved))
+	}
+	if ahead < 0 {
+		ahead = len(rest)
+	}
+	return rest, ahead, out, err
+}
+
 // refuse marks a row Invalid with u. If an earlier send may have delivered the
-// document (attempts counts the sends including this one), ETA is asked first:
-// a refusal then often only means it already has it. attempts is stored when
-// that cannot be settled, so the next pass looks it up again.
-func (p *pass) refuse(it Item, attempts int, u Update) (outcome, error) {
+// document (sentBefore), ETA is asked first: a refusal then often only means it
+// already has it. attempts is stored when that cannot be settled, so the next
+// pass looks it up again.
+func (p *pass) refuse(it Item, sentBefore bool, attempts int, u Update) (outcome, error) {
 	lookuper, ok := p.r.Transport.(Lookuper)
 	u.Status = Invalid
-	if !ok || attempts <= 1 {
+	if !ok || !sentBefore {
 		return outcome{}, p.save(it, u)
 	}
 	if err := p.pace(); err != nil {

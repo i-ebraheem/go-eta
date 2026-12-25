@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -650,5 +651,183 @@ func TestRefusalAfterEarlierSendIsLookedUp(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// refusing fails a request of several rows with err, refusing the row id itself
+// as a transport does for one it left out of the request. Alone, a row goes
+// through.
+func refusing(id string, err error) func([]queue.Item) ([]queue.Result, error) {
+	return func(items []queue.Item) ([]queue.Result, error) {
+		if len(items) > 1 && slices.Contains(ids(items), id) {
+			return []queue.Result{{ID: id, Errors: []eta.FieldError{{Code: "dup"}}}}, err
+		}
+		return accept(items)
+	}
+}
+
+func TestRefusedRowsOfAFailedRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		attempts int
+		delay    time.Duration
+		code     string
+	}{
+		{"500", &eta.APIError{Status: 500}, 1, time.Minute, queue.CodeUnavailable},
+		{"network", errors.New("reset"), 1, time.Minute, queue.CodeUnavailable},
+		{"429", &eta.APIError{Status: 429}, 0, time.Minute, queue.CodeRateLimited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			both(t, func(t *testing.T, ordered bool) {
+				s, tr, r := setup(t, 3, ordered)
+				tr.submit = refusing("b", tc.err)
+				report := run(t, r)
+				want(t, s, "b", queue.Invalid, 0, 0, "dup")
+				want(t, s, "a", queue.Pending, tc.attempts, tc.delay, tc.code)
+				want(t, s, "c", queue.Pending, tc.attempts, tc.delay, tc.code)
+				if report.Sent != 2 || report.Deferred != 2 || len(report.Changes) != 1 || len(tr.calls) != 1 {
+					t.Errorf("%+v %v", report, tr.calls)
+				}
+			})
+		})
+	}
+}
+
+// The rest of a refused batch is resent one by one, without the refused row;
+// a single row left is refused itself.
+func TestRefusedRowsOfABadBatch(t *testing.T) {
+	for _, status := range []int{400, 413} {
+		both(t, func(t *testing.T, ordered bool) {
+			s, tr, r := setup(t, 3, ordered)
+			tr.submit = refusing("b", &eta.APIError{Status: status})
+			report := run(t, r)
+			want(t, s, "b", queue.Invalid, 0, 0, "dup")
+			if statuses(s) != "submitted invalid submitted" || len(tr.calls) != 3 || report.Sent != 4 {
+				t.Errorf("%s %v %+v", statuses(s), tr.calls, report)
+			}
+
+			s, tr, r = setup(t, 2, ordered)
+			tr.submit = refusing("b", &eta.APIError{Status: status})
+			report = run(t, r)
+			want(t, s, "a", queue.Invalid, 0, 0, queue.CodeRefused)
+			want(t, s, "b", queue.Invalid, 0, 0, "dup")
+			if len(tr.calls) != 1 || report.Sent != 1 {
+				t.Errorf("%v %+v", tr.calls, report)
+			}
+		})
+	}
+}
+
+// A transport may refuse every row and still fail.
+func TestEveryRowOfAFailedRequestRefused(t *testing.T) {
+	for _, status := range []int{400, 500} {
+		both(t, func(t *testing.T, ordered bool) {
+			s, tr, r := setup(t, 2, ordered)
+			tr.submit = func([]queue.Item) ([]queue.Result, error) {
+				return []queue.Result{{ID: "a"}, {ID: "b"}}, &eta.APIError{Status: status}
+			}
+			report := run(t, r)
+			want(t, s, "a", queue.Invalid, 0, 0, queue.CodeRejected)
+			want(t, s, "b", queue.Invalid, 0, 0, queue.CodeRejected)
+			if report.Sent != 0 || report.Deferred != 0 || len(report.Failures) != 1 {
+				t.Errorf("%+v", report)
+			}
+		})
+	}
+}
+
+// With an error, only results that refuse count.
+func TestAcceptedResultsWithAnErrorAreIgnored(t *testing.T) {
+	s, tr, r := setup(t, 2, false)
+	tr.submit = func([]queue.Item) ([]queue.Result, error) {
+		return []queue.Result{{ID: "a", Accepted: true, UUID: "Ua"}}, errors.New("reset")
+	}
+	run(t, r)
+	want(t, s, "a", queue.Pending, 1, time.Minute, queue.CodeUnavailable)
+	want(t, s, "b", queue.Pending, 1, time.Minute, queue.CodeUnavailable)
+}
+
+// A refused row that was sent before may be at ETA, so it is looked up.
+func TestRefusedRowSentBeforeIsLookedUp(t *testing.T) {
+	for _, status := range []int{400, 500} {
+		for _, tc := range []struct {
+			outcome string
+			err     error
+		}{{"found", nil}, {"absent", queue.ErrNotFound}, {"unknown", errors.New("timeout")}} {
+			t.Run(fmt.Sprintf("%d/%s", status, tc.outcome), func(t *testing.T) {
+				both(t, func(t *testing.T, ordered bool) {
+					s, tr, r := setup(t, 3, ordered)
+					s.rows[1].Attempts = 1
+					tr.submit = refusing("b", &eta.APIError{Status: status})
+					looked := 0
+					r.Transport = &lookupTransport{transport: tr, lookup: func(queue.Item) (queue.State, error) {
+						if looked++; looked == 1 {
+							return queue.State{}, queue.ErrNotFound // before resending
+						}
+						return queue.State{Status: queue.Valid, UUID: "Ub"}, tc.err
+					}}
+					run(t, r)
+					switch tc.outcome {
+					case "found":
+						want(t, s, "b", queue.Valid, 1, 0, "")
+					case "absent":
+						want(t, s, "b", queue.Invalid, 1, 0, "dup")
+					default:
+						want(t, s, "b", queue.Pending, 1, time.Minute, queue.CodeLookupFailed)
+					}
+					if looked != 2 {
+						t.Errorf("%d lookups", looked)
+					}
+					if status != 400 {
+						want(t, s, "c", queue.Pending, 1, time.Minute, queue.CodeUnavailable)
+						return
+					}
+					// In Ordered, nothing overtakes a row left pending.
+					calls, c := 3, queue.Submitted
+					if ordered && tc.outcome == "unknown" {
+						calls, c = 2, queue.Pending
+					}
+					if len(tr.calls) != calls || s.row("a").Status != queue.Submitted || s.row("c").Status != c {
+						t.Errorf("%s %v", statuses(s), tr.calls)
+					}
+				})
+			})
+		}
+	}
+}
+
+// A lookup of a refused row that ETA rate limits holds every row.
+func TestRefusedRowLookupHoldsAll(t *testing.T) {
+	for _, status := range []int{400, 500} {
+		both(t, func(t *testing.T, ordered bool) {
+			s, tr, r := setup(t, 4, ordered)
+			r.Limits.Count = 3
+			s.rows[1].Attempts = 1
+			tr.submit = refusing("b", &eta.APIError{Status: status})
+			looked := 0
+			r.Transport = &lookupTransport{transport: tr, lookup: func(queue.Item) (queue.State, error) {
+				if looked++; looked == 1 {
+					return queue.State{}, queue.ErrNotFound
+				}
+				return queue.State{}, &eta.APIError{Status: 429, RetryAfter: time.Hour}
+			}}
+			run(t, r)
+			attempts := 0
+			if status == 500 {
+				attempts = 1 // the request itself may have arrived
+			}
+			want(t, s, "a", queue.Pending, attempts, time.Hour, queue.CodeRateLimited)
+			want(t, s, "b", queue.Pending, 1, time.Hour, queue.CodeRateLimited)
+			want(t, s, "c", queue.Pending, attempts, time.Hour, queue.CodeRateLimited)
+			held, code := time.Hour, queue.CodeRateLimited
+			if ordered {
+				held, code = 0, ""
+			}
+			want(t, s, "d", queue.Pending, 0, held, code)
+			if len(tr.calls) != 1 {
+				t.Errorf("%v", tr.calls)
+			}
+		})
 	}
 }

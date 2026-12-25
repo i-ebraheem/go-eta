@@ -886,3 +886,96 @@ func TestClaimerIsNotCalledDuringARequest(t *testing.T) {
 	run(t, r)
 	once(t, a, "r000", "r001", "r002")
 }
+
+// picky is an authority that fails a request holding r001 among others,
+// refusing that row itself.
+type picky struct {
+	*authority
+	status int
+}
+
+func (p picky) Submit(ctx context.Context, items []queue.Item) ([]queue.Result, error) {
+	if len(items) > 1 && slices.Contains(ids(items), "r001") {
+		if p.hook != nil {
+			if err := p.hook(items); err != nil {
+				return nil, err
+			}
+		}
+		return []queue.Result{{ID: "r001"}}, &eta.APIError{Status: p.status}
+	}
+	return p.authority.Submit(ctx, items)
+}
+
+func TestClaimsOfRefusedRows(t *testing.T) {
+	for _, status := range []int{400, 500} {
+		both(t, func(t *testing.T, ordered bool) {
+			s, a := newTable(3, true), &authority{}
+			r := runnerOf(s, a, ordered)
+			r.Transport = picky{a, status}
+			if _, err := r.RunOnce(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.row("r001"); got.Status != queue.Invalid || got.Attempts != 0 {
+				t.Errorf("%+v", got.Item)
+			}
+			if status == 400 {
+				once(t, a, "r000", "r002")
+			}
+			free(t, s)
+		})
+	}
+}
+
+// The claim on the refused row is lost while the request is out.
+func TestClaimLostOnARefusedRow(t *testing.T) {
+	both(t, func(t *testing.T, ordered bool) {
+		s, a := newTable(3, true), &authority{}
+		r := runnerOf(s, a, ordered)
+		r.Transport = picky{a, 400}
+		a.hook = func(items []queue.Item) error {
+			if len(items) > 1 {
+				s.steal("r001")
+			}
+			return nil
+		}
+		report, err := r.RunOnce(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(report.Failures, func(e error) bool { return errors.Is(e, queue.ErrClaimLost) }) {
+			t.Errorf("not reported: %v", report.Failures)
+		}
+		if row := s.row("r001"); row.Status != queue.Pending || row.owner != "other" {
+			t.Errorf("the lost row was written: %+v", row.Item)
+		}
+		if ordered {
+			once(t, a, "r000") // r002 must not overtake r001
+		} else {
+			once(t, a, "r000", "r002")
+		}
+		free(t, s, "r001")
+	})
+}
+
+// A store that fails on the refused row does not stop the others being saved.
+func TestSaveFailureOnARefusedRow(t *testing.T) {
+	broken := errors.New("broken")
+	s, a := newTable(3, true), &authority{}
+	s.saveErr = func(_ string, u queue.Update) error {
+		if u.Status == queue.Invalid {
+			return broken
+		}
+		return nil
+	}
+	r := runnerOf(s, a, false)
+	r.Transport = picky{a, 500}
+	if _, err := r.RunOnce(context.Background()); !errors.Is(err, broken) {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"r000", "r002"} {
+		if row := s.row(id); row.NextAttempt.IsZero() || row.Attempts != 1 {
+			t.Errorf("%+v", row.Item)
+		}
+	}
+	free(t, s, "r001") // its outcome is not saved, so its claim runs out
+}
