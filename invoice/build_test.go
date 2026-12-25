@@ -345,14 +345,19 @@ func TestBuildDiscountAmount(t *testing.T) {
 	foreign := func(in *invoice.Input) { in.Currency, in.ExchangeRate = "EUR", amt("18.94") }
 	doc, err = build(line("2", "10", "1.5"), foreign)
 	check(t, doc, err, "378.8", "28.41", "350.39", "49.0546")
-	// The whole line, where converting rounds.
-	doc, err = build(line("3", "0.00001", "0.00003"), func(in *invoice.Input) { in.Currency, in.ExchangeRate = "EUR", amt("1.5") })
+	// The whole line, where converting rounds: the price goes down to 0.00001
+	// and the discount to 0.00004, above the sales of 0.00003, so it is capped.
+	doc, err = build(line("3", "0.00001", "0.00003"), func(in *invoice.Input) { in.Currency, in.ExchangeRate = "EUR", amt("1.4") })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := doc.InvoiceLines[0].NetTotal; n.Sign() < 0 {
-		t.Errorf("net %s", n)
+	capped := doc.InvoiceLines[0]
+	if capped.Discount == nil {
+		t.Fatalf("%+v", capped)
 	}
+	equal(t, "sales", capped.SalesTotal, "0.00003")
+	equal(t, "discount", capped.Discount.Amount, "0.00003")
+	equal(t, "net", capped.NetTotal, "0")
 
 	l = line("1", "100", "10")
 	l.DiscountRate = amt("5")

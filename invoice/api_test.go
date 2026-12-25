@@ -168,19 +168,20 @@ func TestQueueWithInvoices(t *testing.T) {
 		}
 	}
 	// No answer was read, so only the lock orders these reads after the fake's
-	// writes.
-	srv.Mu.Lock()
-	defer srv.Mu.Unlock()
-	// Hashed, stored and sent bytes are the same, unescaped.
-	if len(srv.Bodies) != 1 || len(srv.SignatureErrors) != 0 {
-		t.Fatalf("%d submissions, %v", len(srv.Bodies), srv.SignatureErrors)
-	}
-	want := slices.Concat([]byte(`{"documents":[`), store.rows["1"].Body, []byte(","), store.rows["2"].Body, []byte(`]}`))
-	if !bytes.Equal(srv.Bodies[0], want) || !bytes.Contains(want, []byte("& <fittings>")) {
-		t.Fatalf("sent bytes differ from the stored ones:\n%s", srv.Bodies[0])
-	}
+	// writes. The deferred unlock lets a failed check end the test cleanly.
+	func() {
+		srv.Mu.Lock()
+		defer srv.Mu.Unlock()
+		// Hashed, stored and sent bytes are the same, unescaped.
+		if len(srv.Bodies) != 1 || len(srv.SignatureErrors) != 0 {
+			t.Fatalf("%d submissions, %v", len(srv.Bodies), srv.SignatureErrors)
+		}
+		want := slices.Concat([]byte(`{"documents":[`), store.rows["1"].Body, []byte(","), store.rows["2"].Body, []byte(`]}`))
+		if !bytes.Equal(srv.Bodies[0], want) || !bytes.Contains(want, []byte("& <fittings>")) {
+			t.Fatalf("sent bytes differ from the stored ones:\n%s", srv.Bodies[0])
+		}
+	}()
 
-	srv.Mu.Unlock()
 	// The next pass finds both and does not send them again.
 	clock = clock.Add(time.Hour)
 	report, err = runner.RunOnce(ctx)
@@ -193,6 +194,7 @@ func TestQueueWithInvoices(t *testing.T) {
 		}
 	}
 	srv.Mu.Lock()
+	defer srv.Mu.Unlock()
 	if len(srv.Bodies) != 1 || prepared != 2 {
 		t.Errorf("%d submissions, %d prepared", len(srv.Bodies), prepared)
 	}
