@@ -457,6 +457,9 @@ type Page[T any] struct {
 	TotalCount int
 }
 
+// errNoList keeps an unexpected answer from reading as "nothing there".
+var errNoList = errors.New("codes: the answer is neither a list nor has a result list")
+
 // UnmarshalJSON reads either shape and rejects any other, so that an
 // unexpected answer is not taken for "no results".
 func (p *Page[T]) UnmarshalJSON(b []byte) error {
@@ -475,7 +478,7 @@ func (p *Page[T]) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	if w.Result == nil {
-		return errors.New("codes: the answer is neither a list nor has a result list")
+		return errNoList
 	}
 	p.Items, p.TotalPages, p.TotalCount = *w.Result, w.Metadata.TotalPages, w.Metadata.TotalCount
 	return nil
@@ -560,7 +563,7 @@ func SearchMyRequests(ctx context.Context, c *eta.Client, q RequestsQuery) (*Pag
 	v.str("OrderDirections", q.OrderDirection)
 	v.num("Pn", int64(q.PageNo))
 	v.num("Ps", int64(q.PageSize))
-	return get[Page[Request]](ctx, c, v.on(basePath+"/requests/my"))
+	return search[Request](ctx, c, v.on(basePath+"/requests/my"))
 }
 
 // PublishedQuery filters SearchPublished; zero fields are not sent.
@@ -627,7 +630,7 @@ func SearchPublished(ctx context.Context, c *eta.Client, t Type, q PublishedQuer
 	v.num("CodeTypeLevelNumber", int64(q.CodeTypeLevelNumber))
 	v.num("Pn", int64(q.PageNo))
 	v.num("Ps", int64(q.PageSize))
-	return get[Page[PublishedCode]](ctx, c, v.on(path))
+	return search[PublishedCode](ctx, c, v.on(path))
 }
 
 // CodeDetails is the answer of Get. Its field names differ from those of
@@ -678,6 +681,19 @@ func get[T any](ctx context.Context, c *eta.Client, path string) (*T, error) {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// search is get for a page of results. An empty body decodes into nothing, so
+// it is refused here rather than read as an empty page.
+func search[T any](ctx context.Context, c *eta.Client, path string) (*Page[T], error) {
+	var out *Page[T]
+	if err := c.Do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, errNoList
+	}
+	return out, nil
 }
 
 type query url.Values

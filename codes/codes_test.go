@@ -266,3 +266,40 @@ func TestCreateUnknownCodeType(t *testing.T) {
 		t.Errorf("%v, sent %q", err, got.body)
 	}
 }
+
+// An answer with no body is not a list of nothing.
+func TestSearchEmptyAnswer(t *testing.T) {
+	searches := map[string]func(*eta.Client) (int, error){
+		"my requests": func(c *eta.Client) (int, error) {
+			p, err := codes.SearchMyRequests(ctx, c, codes.RequestsQuery{})
+			if p == nil {
+				return 0, err
+			}
+			return len(p.Items), err
+		},
+		"published": func(c *eta.Client) (int, error) {
+			p, err := codes.SearchPublished(ctx, c, codes.EGS, codes.PublishedQuery{})
+			if p == nil {
+				return 0, err
+			}
+			return len(p.Items), err
+		},
+	}
+	for name, search := range searches {
+		for _, tc := range []struct {
+			status int
+			answer string
+		}{{200, ""}, {200, " \r\n"}, {204, ""}} {
+			c, _ := server(t, tc.status, tc.answer)
+			if _, err := search(c); err == nil {
+				t.Errorf("%s: %d %q taken for an empty result", name, tc.status, tc.answer)
+			}
+		}
+		for _, answer := range []string{`[]`, `{"result":[],"metadata":{"totalPages":0,"totalCount":0}}`} {
+			c, _ := server(t, 200, answer)
+			if n, err := search(c); err != nil || n != 0 {
+				t.Errorf("%s: %s: %d %v", name, answer, n, err)
+			}
+		}
+	}
+}

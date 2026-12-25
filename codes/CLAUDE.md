@@ -36,7 +36,7 @@ Reads:
 - The updates report an error object in a 200 answer as `*eta.APIError` with `Status` 200, and a `failedItems` list as `*ItemsError` [api.go:put].
 - A 200 answer in none of the known failure shapes, an empty one included, counts as success, since the SDK shows no sample [api.go:parseCreate, api.go:put].
 - `CreateResult.PassedCount` is -1 when the answer does not say; `Raw` keeps the answer as received; `ItemFailure.Index` is -1 when unknown [api.go:CreateResult, api.go:parseFailure].
-- A search answer of an unexpected shape is an error. An empty body is not decoded, so it reads as an empty page without an error. A bare array and `{"result":…,"metadata":…}` are both accepted [api.go:Page.UnmarshalJSON].
+- A search answer of an unexpected shape, an empty body included, is an error rather than an empty page. A bare array and `{"result":…,"metadata":…}` are both accepted, and either may hold an empty list [api.go:Page.UnmarshalJSON, api.go:search].
 - `Get` fails on an answer with no details [api.go:Get].
 - Item codes are path-escaped, and `""`, `.` and `..` are refused [api.go:codePath].
 - Times are sent as UTC to the second; zero times and zero query fields are omitted [api.go:formatTime, api.go:query].
