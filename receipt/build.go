@@ -196,6 +196,11 @@ func (b *builder) uuidRef(field, s string) {
 	}
 }
 
+// letters reports whether s is n letters from A to Z, as ISO codes are.
+func letters(s string, n int) bool {
+	return len(s) == n && strings.Trim(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
+}
+
 func digits(s string, n int) bool {
 	return len(s) == n && strings.Trim(s, "0123456789") == ""
 }
@@ -323,7 +328,7 @@ func (b *builder) seller(s Seller) Seller {
 	s.SyndicateLicenseNumber = b.clean(s.SyndicateLicenseNumber)
 	a := &s.BranchAddress
 	a.Country = strings.ToUpper(a.Country)
-	if len(a.Country) != 2 || strings.Trim(a.Country, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+	if !letters(a.Country, 2) {
 		b.add("seller.branchAddress.country", CodeInvalid, "use a two-letter ISO country code")
 	}
 	a.Governate = b.text("seller.branchAddress.governate", a.Governate, 100)
@@ -468,7 +473,7 @@ func (b *builder) header(in Input) (Header, string) {
 		h.Currency = "EGP"
 	}
 	switch {
-	case len(h.Currency) != 3:
+	case !letters(h.Currency, 3):
 		b.add("currency", CodeInvalid, "use a three-letter ISO currency code")
 	case h.Currency != "EGP":
 		h.ExchangeRate = in.ExchangeRate

@@ -362,3 +362,21 @@ func TestDifferentialAgainstFloatReference(t *testing.T) {
 	t.Logf("%d values compared, %d differ from the float64 reference (Build matched exact arithmetic in all); first: %s",
 		compared, differences, example)
 }
+
+// A currency code is three letters, not just three characters.
+func TestCurrencyIsThreeLetters(t *testing.T) {
+	for _, bad := range []string{"E1P", "U$D", "U D", "€"} {
+		for _, rate := range []string{"0", "50"} {
+			in := input(line("1", "10", vat14()))
+			in.Currency, in.ExchangeRate = bad, amt(rate)
+			if got := fields(t, in); len(got) != 1 || got["currency"] != "invalid" {
+				t.Errorf("%q rate %s: %v", bad, rate, got)
+			}
+		}
+	}
+	in := input(line("1", "10", vat14()))
+	in.Currency, in.ExchangeRate = " usd ", amt("50")
+	if got := build(t, in).Doc.Header.Currency; got != "USD" {
+		t.Errorf("%q", got)
+	}
+}
