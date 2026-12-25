@@ -53,7 +53,10 @@ type ncryptKey struct {
 }
 
 // OpenWindowsStore selects a certificate by thumbprint or subject from the
-// configured store and acquires its NCrypt private key handle.
+// configured store and acquires its NCrypt private key handle. By subject, it
+// takes the currently valid match that expires last, or, when none is valid, the
+// match that expires last, for the signing code to refuse. A thumbprint is taken
+// whatever its validity.
 func OpenWindowsStore(cfg Config) (Signer, error) {
 	best, bestCert, err := findStoreCert(cfg)
 	if err != nil {
@@ -121,10 +124,9 @@ func findStoreCert(cfg Config) (*windows.CertContext, *x509.Certificate, error) 
 		return nil, nil, errors.New("set a certificate thumbprint or subject")
 	}
 	var (
-		best     *windows.CertContext
-		bestCert *x509.Certificate
-		prev     *windows.CertContext
-		now      = time.Now()
+		matches []*windows.CertContext
+		certs   []*x509.Certificate // parallel to matches
+		prev    *windows.CertContext
 	)
 	for {
 		cur, err := windows.CertEnumCertificatesInStore(store, prev)
@@ -143,23 +145,28 @@ func findStoreCert(cfg Config) (*windows.CertContext, *x509.Certificate, error) 
 		} else {
 			match = strings.Contains(strings.ToLower(c.Subject.String()), subj)
 		}
-		if !match {
-			continue
-		}
-		// Prefer a currently valid certificate with the latest expiry.
-		if bestCert == nil || (now.Before(c.NotAfter) && c.NotAfter.After(bestCert.NotAfter)) {
-			if best != nil {
-				windows.CertFreeCertificateContext(best)
-			}
-			best = windows.CertDuplicateCertificateContext(cur)
-			bestCert = c
+		if match {
+			matches = append(matches, windows.CertDuplicateCertificateContext(cur))
+			certs = append(certs, c)
 		}
 	}
-	if best == nil {
-		return nil, nil, errors.New("no matching certificate found in the Windows store")
+	// A thumbprint names one certificate, taken whatever its validity.
+	best, err := 0, error(nil)
+	switch {
+	case thumb == "":
+		best, err = pickBySubject(certs, time.Now())
+	case len(certs) == 0:
+		err = errNoCertificate
 	}
-
-	return best, bestCert, nil
+	for i, m := range matches {
+		if err != nil || i != best {
+			windows.CertFreeCertificateContext(m)
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return matches[best], certs[best], nil
 }
 
 func (w *ncryptKey) close() {

@@ -47,8 +47,9 @@ type Config struct {
 	PFXData  []byte `json:"-"`
 	Password string `json:"-"`
 	// Windows store: select by SHA-1 thumbprint (hex) or by a substring of
-	// the subject. Store is "MY" by default; LocalMachine selects the machine
-	// store instead of the current user's.
+	// the subject, which prefers a currently valid certificate. Store is "MY" by
+	// default; LocalMachine selects the machine store instead of the current
+	// user's.
 	Thumbprint   string `json:"thumbprint"`
 	Subject      string `json:"subject"`
 	Store        string `json:"store"`
