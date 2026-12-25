@@ -161,11 +161,17 @@ type Store interface {
 	// must include rows whose NextAttempt is in the future, in chain order. In
 	// unordered mode it should leave them out, so they do not fill the limit.
 	Due(ctx context.Context, limit int) ([]Item, error)
-	// ToPoll returns up to limit rows to ask ETA about, longest unchecked
-	// first: the Submitted ones, plus any Valid or Cancelled ones the
-	// application still watches for later rejection or cancellation. The
-	// polling window is the store's decision; watch a row with a requested
-	// cancellation or rejection until that is settled.
+	// ToPoll returns up to limit rows to ask ETA about: the Submitted ones,
+	// plus any Valid or Cancelled ones the application still watches for later
+	// rejection or cancellation. The polling window is the store's decision;
+	// watch a row with a requested cancellation or rejection until that is
+	// settled.
+	//
+	// Every such row must get its turn. Leave out rows whose NextAttempt is in
+	// the future and order the rest by when they were last saved, oldest first.
+	// A failed status check is saved without Checked, so ordering by the last
+	// check alone lets failing rows fill the limit and keep newer ones waiting
+	// for good.
 	ToPoll(ctx context.Context, limit int) ([]Item, error)
 	// Save writes u to row id. It must be durable when it returns: the runner
 	// records a send before making it.

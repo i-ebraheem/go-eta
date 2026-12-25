@@ -168,7 +168,7 @@ You implement three methods over your own table, and two more if [several proces
 | Method | Return or write |
 |---|---|
 | `Due` | Pending rows, oldest first. Ordered mode: include rows not yet due, in chain order. Otherwise leave them out. |
-| `ToPoll` | Submitted rows, plus valid or cancelled ones you still watch, longest unchecked first. Keep watching a row whose cancellation or rejection is `requested`. |
+| `ToPoll` | Submitted rows, plus valid or cancelled ones you still watch. Leave out rows not yet due and order the rest by their last `Save`, oldest first: a failed status check is saved without `Checked`, so ordering by the last check lets failing rows fill the limit for good. Keep watching a row whose cancellation or rejection is `requested`. |
 | `Save` | Always `Status`, `Attempts`, `NextAttempt`, `Errors`. `Body`, `UUID`, `LongID`, `SubmissionUUID` only when non-empty; `Cancellation` and `Rejection` only when `Checked`. It must be durable on return. |
 
 `Body` must come back byte for byte: use a blob, not a JSON column that reformats it. One `Runner` keeps its own passes apart; without a `queue.Claimer` nothing stops a second runner or process over the same rows, so run only one.
@@ -188,6 +188,7 @@ You implement three methods over your own table, and two more if [several proces
 //	  body BLOB, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL,
 //	  uuid TEXT NOT NULL, long_id TEXT NOT NULL, submission_uuid TEXT NOT NULL,
 //	  errors TEXT NOT NULL, checked_at INTEGER NOT NULL,
+//	  saved_at INTEGER NOT NULL DEFAULT 0,
 //	  cancel_phase TEXT NOT NULL, reject_phase TEXT NOT NULL,
 //	  claim_owner TEXT NOT NULL, claim_until INTEGER NOT NULL)
 type sqlStore struct{ db *sql.DB }
@@ -230,13 +231,16 @@ func (s sqlStore) Due(ctx context.Context, limit int) ([]queue.Item, error) {
 }
 
 // ToPoll also watches valid rows for three days, in case ETA rejects them, and
-// for as long as a cancellation or rejection is open.
+// for as long as a cancellation or rejection is open. Rows not yet due are left
+// out and the rest take turns by saved_at, which a failed check renews too:
+// checked_at alone would keep failing rows ahead of all others.
 func (s sqlStore) ToPoll(ctx context.Context, limit int) ([]queue.Item, error) {
-	since := millis(time.Now().Add(-72 * time.Hour))
+	now := time.Now()
+	since := millis(now.Add(-72 * time.Hour))
 	return s.rows(ctx, `SELECT `+columns+` FROM eta_rows
-		WHERE status = 'submitted' OR (status = 'valid'
-			AND (checked_at > ? OR cancel_phase = 'requested' OR reject_phase = 'requested'))
-		ORDER BY checked_at LIMIT ?`, since, limit)
+		WHERE next_attempt <= ? AND (status = 'submitted' OR (status = 'valid'
+			AND (checked_at > ? OR cancel_phase = 'requested' OR reject_phase = 'requested')))
+		ORDER BY saved_at LIMIT ?`, millis(now), since, limit)
 }
 
 // Claim takes a pending row that no one else holds. The UPDATE is what makes it
@@ -286,11 +290,11 @@ func (s sqlStore) Save(ctx context.Context, id string, u queue.Update) error {
 		uuid = COALESCE(NULLIF(?, ''), uuid), long_id = COALESCE(NULLIF(?, ''), long_id),
 		submission_uuid = COALESCE(NULLIF(?, ''), submission_uuid),
 		cancel_phase = COALESCE(?, cancel_phase), reject_phase = COALESCE(?, reject_phase),
-		claim_owner = ?, claim_until = ?
+		claim_owner = ?, claim_until = ?, saved_at = ?
 		WHERE id = ? AND (claim_owner = ? AND ? <> '' OR ? = '' AND status <> 'pending')`,
 		string(u.Status), u.Attempts, millis(u.NextAttempt), string(problems),
 		body, checked, u.UUID, u.LongID, u.SubmissionUUID, cancel, reject,
-		owner, millis(u.ClaimUntil), id, u.Owner, u.Owner, u.Owner)
+		owner, millis(u.ClaimUntil), millis(u.At), id, u.Owner, u.Owner, u.Owner)
 	if err != nil || u.Owner == "" {
 		return err
 	}

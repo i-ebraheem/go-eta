@@ -21,6 +21,7 @@ import (
 //	  body BLOB, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL,
 //	  uuid TEXT NOT NULL, long_id TEXT NOT NULL, submission_uuid TEXT NOT NULL,
 //	  errors TEXT NOT NULL, checked_at INTEGER NOT NULL,
+//	  saved_at INTEGER NOT NULL DEFAULT 0,
 //	  cancel_phase TEXT NOT NULL, reject_phase TEXT NOT NULL,
 //	  claim_owner TEXT NOT NULL, claim_until INTEGER NOT NULL)
 type sqlStore struct{ db *sql.DB }
@@ -63,13 +64,16 @@ func (s sqlStore) Due(ctx context.Context, limit int) ([]queue.Item, error) {
 }
 
 // ToPoll also watches valid rows for three days, in case ETA rejects them, and
-// for as long as a cancellation or rejection is open.
+// for as long as a cancellation or rejection is open. Rows not yet due are left
+// out and the rest take turns by saved_at, which a failed check renews too:
+// checked_at alone would keep failing rows ahead of all others.
 func (s sqlStore) ToPoll(ctx context.Context, limit int) ([]queue.Item, error) {
-	since := millis(time.Now().Add(-72 * time.Hour))
+	now := time.Now()
+	since := millis(now.Add(-72 * time.Hour))
 	return s.rows(ctx, `SELECT `+columns+` FROM eta_rows
-		WHERE status = 'submitted' OR (status = 'valid'
-			AND (checked_at > ? OR cancel_phase = 'requested' OR reject_phase = 'requested'))
-		ORDER BY checked_at LIMIT ?`, since, limit)
+		WHERE next_attempt <= ? AND (status = 'submitted' OR (status = 'valid'
+			AND (checked_at > ? OR cancel_phase = 'requested' OR reject_phase = 'requested')))
+		ORDER BY saved_at LIMIT ?`, millis(now), since, limit)
 }
 
 // Claim takes a pending row that no one else holds. The UPDATE is what makes it
@@ -119,11 +123,11 @@ func (s sqlStore) Save(ctx context.Context, id string, u queue.Update) error {
 		uuid = COALESCE(NULLIF(?, ''), uuid), long_id = COALESCE(NULLIF(?, ''), long_id),
 		submission_uuid = COALESCE(NULLIF(?, ''), submission_uuid),
 		cancel_phase = COALESCE(?, cancel_phase), reject_phase = COALESCE(?, reject_phase),
-		claim_owner = ?, claim_until = ?
+		claim_owner = ?, claim_until = ?, saved_at = ?
 		WHERE id = ? AND (claim_owner = ? AND ? <> '' OR ? = '' AND status <> 'pending')`,
 		string(u.Status), u.Attempts, millis(u.NextAttempt), string(problems),
 		body, checked, u.UUID, u.LongID, u.SubmissionUUID, cancel, reject,
-		owner, millis(u.ClaimUntil), id, u.Owner, u.Owner, u.Owner)
+		owner, millis(u.ClaimUntil), millis(u.At), id, u.Owner, u.Owner, u.Owner)
 	if err != nil || u.Owner == "" {
 		return err
 	}
