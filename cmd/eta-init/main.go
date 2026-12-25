@@ -162,7 +162,8 @@ func resolve(wd, dir string) (string, error) {
 		}
 	}
 	name := parts[len(parts)-1]
-	if !token.IsIdentifier(name) || name == "main" || types.Universe.Lookup(name) != nil {
+	// A package named init cannot be imported.
+	if !token.IsIdentifier(name) || name == "main" || name == "init" || types.Universe.Lookup(name) != nil {
 		return "", fmt.Errorf("%q is not usable as a package name", name)
 	}
 	return target, nil
@@ -178,11 +179,16 @@ func checkExisting(dir, pkg string) error {
 			return fmt.Errorf("%s already exists", filepath.Join(dir, name))
 		}
 	}
-	others, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
+	// Not filepath.Glob: brackets in dir would be read as a pattern.
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for _, path := range others {
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".go") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
 		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.PackageClauseOnly)
 		if err != nil {
 			return err
@@ -210,11 +216,15 @@ func render(name string, d data) ([]byte, error) {
 	return out, nil
 }
 
+// create writes a new file, and removes it again if that fails part of the way.
 func create(path string, content []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(content)
-	return errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(path)) // this call created it
+	}
+	return nil
 }

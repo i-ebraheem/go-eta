@@ -56,19 +56,23 @@ func (s store) Due(ctx context.Context, limit int) ([]queue.Item, error) {
 	return nil, errNotImplemented
 }
 
-// ToPoll returns up to limit rows to ask ETA about, longest unchecked first:
-// the submitted ones, and any valid or cancelled ones still watched for a later
-// rejection or cancellation. How long to watch them is decided here; keep a row
-// whose cancellation or rejection is requested.
+// ToPoll returns up to limit rows to ask ETA about: the submitted ones, and any
+// valid or cancelled ones still watched for a later rejection or cancellation.
+// How long to watch them is decided here; keep a row whose cancellation or
+// rejection is requested. Leave out rows whose NextAttempt is in the future and
+// order the rest by their last Save (u.At), oldest first. A failed status check
+// is saved without Checked, so ordering by the last check would let failing rows
+// fill the limit and keep newer ones waiting for good.
 func (s store) ToPoll(ctx context.Context, limit int) ([]queue.Item, error) {
 	return nil, errNotImplemented
 }
 
 // Save writes u to row id, durably. Always write Status, Attempts, NextAttempt
-// and Errors; write Body, UUID, LongID and SubmissionUUID only when non-empty;
-// when Checked, record u.At as the time of the last check, and u.Cancellation
-// and u.Rejection. Body must be kept byte for byte (a blob, not a JSON column
-// that reformats it). u.Owner and u.ClaimUntil are for a Claimer, see above.
+// and Errors; write Body, UUID, LongID and SubmissionUUID only when non-empty.
+// Record u.At as the time of the last save and, when Checked, as the time of the
+// last check, with u.Cancellation and u.Rejection. Body must be kept byte for
+// byte (a blob, not a JSON column that reformats it). u.Owner and u.ClaimUntil
+// are for a Claimer, see above.
 func (s store) Save(ctx context.Context, id string, u queue.Update) error {
 	return errNotImplemented
 }

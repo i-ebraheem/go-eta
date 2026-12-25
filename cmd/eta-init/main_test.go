@@ -236,6 +236,18 @@ func pinTest(t *testing.T, pkg string) {
 	}
 }
 
+func TestInitAndBracketsRefused(t *testing.T) {
+	dir := app(t)
+	if err := run([]string{"-kind", "invoice", "-dir", "internal/init"}, dir, io.Discard); err == nil {
+		t.Error("a package named init accepted")
+	}
+	// Brackets in a parent are not a pattern when looking for other packages.
+	write(t, filepath.Join(dir, "[x]/other/a.go"), "package something\n")
+	if err := run([]string{"-kind", "invoice", "-dir", "[x]/other"}, dir, io.Discard); err == nil {
+		t.Error("joined a package of another name")
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	dir := app(t)
 	write(t, filepath.Join(dir, "nested/go.mod"), "module example.com/nested\n")
