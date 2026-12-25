@@ -57,7 +57,8 @@ type Result struct {
 
 // number is n for "Tn" with 1 <= n <= 20, else 0.
 func number(t string) int {
-	if len(t) < 2 || t[0] != 'T' || t[1] == '0' {
+	// Atoi takes a sign, so the first digit is checked here.
+	if len(t) < 2 || t[0] != 'T' || t[1] < '1' || t[1] > '9' {
 		return 0
 	}
 	n, err := strconv.Atoi(t[1:])

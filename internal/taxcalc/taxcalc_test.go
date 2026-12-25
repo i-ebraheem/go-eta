@@ -85,3 +85,16 @@ func TestBasesAndRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestTaxTypeForm(t *testing.T) {
+	for _, good := range []string{"T1", "T9", "T10", "T20"} {
+		if number(good) == 0 {
+			t.Errorf("%q refused", good)
+		}
+	}
+	for _, bad := range []string{"", "T", "T0", "T+5", "T-1", "T-0", "T05", "T 5", "T5 ", "T21", "t1", "T1.0", "T1_0"} {
+		if n := number(bad); n != 0 {
+			t.Errorf("%q read as %d", bad, n)
+		}
+	}
+}
