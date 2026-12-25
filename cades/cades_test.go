@@ -96,6 +96,19 @@ func TestSignStructure(t *testing.T) {
 	if sd.Version != 3 || len(sd.DigestAlgorithms) != 1 || !sd.DigestAlgorithms[0].Algorithm.Equal(oidSHA256) {
 		t.Errorf("signed data header: %+v", sd)
 	}
+	// encapContentInfo ignores fields it does not declare, so read it raw.
+	var raw struct {
+		Version          int
+		DigestAlgorithms asn1.RawValue
+		EncapContentInfo asn1.RawValue
+	}
+	if _, err := asn1.Unmarshal(ci.Content.Bytes, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var contentType asn1.ObjectIdentifier
+	if rest, err := asn1.Unmarshal(raw.EncapContentInfo.Bytes, &contentType); err != nil || len(rest) > 0 {
+		t.Errorf("not detached: %x %v", rest, err)
+	}
 
 	// Cross-check with OpenSSL when it is installed.
 	if _, err := exec.LookPath("openssl"); err == nil {
@@ -265,6 +278,37 @@ func TestSignatureAlgorithms(t *testing.T) {
 			write("cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}))).CombinedOutput()
 		if err != nil {
 			t.Errorf("openssl cms -verify (%v): %v\n%s", c.want, err, out)
+		}
+	}
+}
+
+func TestVerifyErrorsSayWhy(t *testing.T) {
+	data := []byte("data")
+	der, err := Sign(context.Background(), testSigner(t), data, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ci contentInfo
+	var sd signedData
+	if _, err := asn1.Unmarshal(der, &ci); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := asn1.Unmarshal(ci.Content.Bytes, &sd); err != nil {
+		t.Fatal(err)
+	}
+	sd.Certificates = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true}
+	inner, err := asn1.Marshal(sd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare, err := asn1.Marshal(contentInfo{ContentType: oidSignedData,
+		Content: asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: inner}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string][]byte{"trailing data": append(der, 0), "no certificate": bare} {
+		if _, err := Verify(bad, data); err == nil || strings.Contains(err.Error(), "<nil>") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

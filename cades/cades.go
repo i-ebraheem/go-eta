@@ -257,8 +257,11 @@ type ParsedSignature struct {
 // not judge the certificate's validity period or issuer.
 func Verify(der, data []byte) (*ParsedSignature, error) {
 	var ci contentInfo
-	if rest, err := asn1.Unmarshal(der, &ci); err != nil || len(rest) > 0 {
-		return nil, fmt.Errorf("content info: %v", err)
+	switch rest, err := asn1.Unmarshal(der, &ci); {
+	case err != nil:
+		return nil, fmt.Errorf("content info: %w", err)
+	case len(rest) > 0:
+		return nil, errors.New("content info: trailing data")
 	}
 	if !ci.ContentType.Equal(oidSignedData) {
 		return nil, errors.New("not signed-data")
@@ -271,8 +274,11 @@ func Verify(der, data []byte) (*ParsedSignature, error) {
 		return nil, errors.New("expected exactly one signer")
 	}
 	certs, err := x509.ParseCertificates(sd.Certificates.Bytes)
-	if err != nil || len(certs) == 0 {
-		return nil, fmt.Errorf("certificates: %v", err)
+	if err != nil {
+		return nil, fmt.Errorf("certificates: %w", err)
+	}
+	if len(certs) == 0 {
+		return nil, errors.New("certificates: none included")
 	}
 	si := sd.SignerInfos[0]
 	var cert *x509.Certificate
