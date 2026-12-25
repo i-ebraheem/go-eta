@@ -287,7 +287,11 @@ func (b *builder) line(i int, l Line, t *totals) Item {
 	}
 	calc := taxcalc.Line{Net: item.NetSale, ValueDifference: l.ValueDifference, ItemsDiscount: itemDisc}
 	for _, x := range l.Taxes {
-		calc.Taxes = append(calc.Taxes, taxcalc.Tax{Type: x.Type, SubType: x.SubType, Rate: x.Rate, Fixed: x.Fixed})
+		subType := b.clean(x.SubType)
+		if strings.TrimSpace(subType) == "" {
+			subType = "" // reported as required
+		}
+		calc.Taxes = append(calc.Taxes, taxcalc.Tax{Type: x.Type, SubType: subType, Rate: x.Rate, Fixed: x.Fixed})
 	}
 	res := taxcalc.Compute(key, calc, b.add)
 	item.Total = res.Total
@@ -297,7 +301,7 @@ func (b *builder) line(i int, l Line, t *totals) Item {
 		if b.quirks.OmitExemptTaxItem && x.Type == "T1" && x.Rate.IsZero() && amount.IsZero() {
 			continue
 		}
-		item.TaxableItems = append(item.TaxableItems, TaxableItem{TaxType: x.Type, Amount: amount, SubType: x.SubType, Rate: x.Rate})
+		item.TaxableItems = append(item.TaxableItems, TaxableItem{TaxType: x.Type, Amount: amount, SubType: calc.Taxes[j].SubType, Rate: x.Rate})
 	}
 	if !item.TotalSale.Valid() || !item.NetSale.Valid() || !item.Total.Valid() || !price.Valid() {
 		b.add(key, CodeOverflow, "the line's amounts are out of range")
@@ -319,7 +323,7 @@ func (b *builder) seller(s Seller) Seller {
 	s.SyndicateLicenseNumber = b.clean(s.SyndicateLicenseNumber)
 	a := &s.BranchAddress
 	a.Country = strings.ToUpper(a.Country)
-	if len(a.Country) != 2 {
+	if len(a.Country) != 2 || strings.Trim(a.Country, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
 		b.add("seller.branchAddress.country", CodeInvalid, "use a two-letter ISO country code")
 	}
 	a.Governate = b.text("seller.branchAddress.governate", a.Governate, 100)

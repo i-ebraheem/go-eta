@@ -188,6 +188,31 @@ func TestCleanStrings(t *testing.T) {
 	}
 }
 
+func TestSubTypeAndCountryReachNoSpecialCharacters(t *testing.T) {
+	in := input(line("1", "10", vat14()))
+	in.Lines[0].Taxes[0].SubType = "V0\"09"
+	b := build(t, in)
+	if got := b.Doc.ItemData[0].TaxableItems[0].SubType; got != "V0 09" {
+		t.Errorf("subType %q", got)
+	}
+	in.Lines[0].Taxes[0].SubType = "\""
+	if got := fields(t, in); got["lines[0].taxes[0].subType"] != "required" {
+		t.Errorf("%v", got)
+	}
+	for _, country := range []string{"E\"", "E\\", "E ", "12", "é"} {
+		in := input(line("1", "10", vat14()))
+		in.Seller.BranchAddress.Country = country
+		if got := fields(t, in); got["seller.branchAddress.country"] != "invalid" {
+			t.Errorf("%q: %v", country, got)
+		}
+	}
+	in = input(line("1", "10", vat14()))
+	in.Seller.BranchAddress.Country = "eg"
+	if got := build(t, in).Doc.Seller.BranchAddress.Country; got != "EG" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestUUIDAndQuirks(t *testing.T) {
 	in := input(line("1", "10", exempt()))
 	a, b := build(t, in), build(t, in)
