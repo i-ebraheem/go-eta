@@ -255,3 +255,14 @@ func TestUpdates(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestCreateUnknownCodeType(t *testing.T) {
+	c, got := server(t, 200, "")
+	it := item("1")
+	it.CodeType = "EG5"
+	_, err := codes.Create(ctx, c, []codes.NewCode{it})
+	var fe eta.FieldErrors
+	if !errors.As(err, &fe) || fe[0].Field != "items[0].codeType" || got.method != "" {
+		t.Errorf("%v, sent %q", err, got.body)
+	}
+}

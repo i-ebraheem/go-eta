@@ -142,6 +142,9 @@ func Create(ctx context.Context, c *eta.Client, items []NewCode) (*CreateResult,
 		if it.CodeType == "" {
 			it.CodeType = EGS
 		}
+		if it.CodeType != EGS && it.CodeType != GS1 {
+			errs = append(errs, fieldError(fmt.Sprintf("items[%d].codeType", i), CodeInvalid, "must be EGS or GS1"))
+		}
 		errs = it.check(fmt.Sprintf("items[%d].", i), errs)
 		req.Items[i] = it.wire()
 	}
