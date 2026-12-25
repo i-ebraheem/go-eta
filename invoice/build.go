@@ -143,8 +143,13 @@ func (c *checker) nonNegative(field string, a eta.Amount) bool {
 	return false
 }
 
+// letters reports whether s is n letters from A to Z, as ISO codes are.
+func letters(s string, n int) bool {
+	return len(s) == n && strings.Trim(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
+}
+
 func (c *checker) address(field string, a PartyAddress) {
-	if len(a.Country) != 2 {
+	if !letters(a.Country, 2) {
 		c.add(field+".country", CodeInvalid, "use a two-letter ISO country code")
 	}
 	c.required(field+".governate", a.Governate)
@@ -178,6 +183,7 @@ func (c *checker) issuer(p Party, activityCode string) {
 // or nil; do not pass these on from queue.Runner.Prepare.
 func ValidateIssuer(issuer Party, activityCode string) error {
 	c := &checker{}
+	issuer.Address.Country = strings.ToUpper(issuer.Address.Country) // as Build does
 	c.issuer(issuer, activityCode)
 	if len(c.errs) > 0 {
 		return c.errs
@@ -227,7 +233,7 @@ func (c *checker) delivery(d *Delivery) *Delivery {
 	}
 	out := *d
 	out.CountryOfOrigin = strings.ToUpper(out.CountryOfOrigin)
-	if out.CountryOfOrigin != "" && len(out.CountryOfOrigin) != 2 {
+	if out.CountryOfOrigin != "" && !letters(out.CountryOfOrigin, 2) {
 		c.add("delivery.countryOfOrigin", CodeInvalid, "use a two-letter ISO country code")
 	}
 	weight := func(field string, w *eta.Amount) *eta.Amount {
@@ -309,7 +315,7 @@ func Build(in Input) (*Document, error) {
 	if currency == "" {
 		currency = "EGP"
 	}
-	if len(currency) != 3 {
+	if !letters(currency, 3) {
 		c.add("currency", CodeInvalid, "use a three-letter ISO currency code")
 	}
 	foreign := currency != "EGP"

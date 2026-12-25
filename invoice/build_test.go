@@ -286,6 +286,13 @@ func TestValidateIssuer(t *testing.T) {
 	if err := invoice.ValidateIssuer(in.Issuer, in.ActivityCode); err != nil {
 		t.Fatal(err)
 	}
+	in.Issuer.Address.Country = "eg" // Build upper-cases it
+	if err := invoice.ValidateIssuer(in.Issuer, in.ActivityCode); err != nil {
+		t.Fatal(err)
+	}
+	in.Issuer.Address.Country = "E1"
+	wantCodes(t, invoice.ValidateIssuer(in.Issuer, in.ActivityCode), map[string]string{"issuer.address.country": "invalid"})
+	in.Issuer.Address.Country = "EG"
 	in.Issuer.ID = ""
 	wantCodes(t, invoice.ValidateIssuer(in.Issuer, ""), map[string]string{"issuer.id": "required", "activityCode": "required"})
 }
@@ -369,4 +376,35 @@ func TestBuildDiscountAmount(t *testing.T) {
 	wantCodes(t, err, map[string]string{"lines[0].discountAmount": "out_of_range"})
 	_, err = build(line("2", "10", "-1"), nil)
 	wantCodes(t, err, map[string]string{"lines[0].discountAmount": "negative"})
+}
+
+// Country and currency codes are letters, not just the right length.
+func TestBuildRefusesCodesThatAreNotLetters(t *testing.T) {
+	for _, bad := range []string{"E1", "E ", "E\"", "é"} {
+		in := testInput()
+		in.Issuer.Address.Country, in.Receiver.Address.Country = bad, bad
+		in.Delivery = &invoice.Delivery{CountryOfOrigin: bad}
+		_, err := invoice.Build(in)
+		wantCodes(t, err, map[string]string{"issuer.address.country": "invalid",
+			"receiver.address.country": "invalid", "delivery.countryOfOrigin": "invalid"})
+	}
+	for _, bad := range []string{"U1D", "U$D", "U D", "€"} {
+		in := testInput()
+		in.Currency, in.ExchangeRate = bad, amt("50")
+		for i := range in.Lines {
+			in.Lines[i].Net, in.Lines[i].Taxes, in.Lines[i].NoTax = nil, nil, true
+		}
+		_, err := invoice.Build(in)
+		var fe eta.FieldErrors
+		if !errors.As(err, &fe) || len(fe) != 1 || fe[0].Field != "currency" || fe[0].Code != "invalid" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	in := testInput()
+	in.Issuer.Address.Country, in.Delivery = "eg", &invoice.Delivery{CountryOfOrigin: "eg"}
+	in.Currency = " egp "
+	doc, err := invoice.Build(in)
+	if err != nil || doc.Issuer.Address.Country != "EG" || doc.Delivery.CountryOfOrigin != "EG" {
+		t.Fatalf("%+v %v", doc, err)
+	}
 }
