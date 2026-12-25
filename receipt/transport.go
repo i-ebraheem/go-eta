@@ -48,7 +48,9 @@ func header(body []byte) (uuid, number string, ok bool) {
 	return d.Header.UUID, d.Header.ReceiptNumber, err == nil && d.Header.UUID != ""
 }
 
-// Submit implements queue.Transport.
+// Submit implements queue.Transport. A row whose body cannot be read, or that
+// repeats a uuid of the batch, is left out of the request and refused. Those
+// refusals are returned even when the request fails.
 func (t Transport) Submit(ctx context.Context, items []queue.Item) ([]queue.Result, error) {
 	var results []queue.Result
 	var bodies [][]byte
@@ -76,7 +78,7 @@ func (t Transport) Submit(ctx context.Context, items []queue.Item) ([]queue.Resu
 	}
 	res, err := Submit(ctx, t.Client, bodies, t.Quirks)
 	if err != nil {
-		return nil, err
+		return results, err // only the refusals above
 	}
 	for _, a := range res.AcceptedDocuments {
 		if id := byUUID[a.UUID]; id != "" {

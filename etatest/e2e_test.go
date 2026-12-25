@@ -387,3 +387,69 @@ func TestEndToEndSharedStore(t *testing.T) {
 		})
 	}
 }
+
+// What a transport refuses itself comes back even when the request fails.
+func TestRefusalsComeWithTheError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		transport func(*eta.Client) queue.Transport
+		bodies    func(*testing.T) [][]byte
+		code      string
+	}{
+		"invoice": {func(c *eta.Client) queue.Transport { return invoice.Transport{Client: c} }, invoices,
+			invoice.CodeDuplicateInternalID},
+		"receipt": {func(c *eta.Client) queue.Transport { return receipt.Transport{Client: c} }, receipts,
+			receipt.CodeDuplicateUUID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, ep := etatest.New(etatest.Options{TB: t, ClientID: "cid", ClientSecret: "secret"})
+			c, err := eta.New(eta.Options{Endpoints: ep, ClientID: "cid", ClientSecret: "secret", MinInterval: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.Down = true
+			body := tc.bodies(t)[0]
+			results, err := tc.transport(c).Submit(context.Background(), []queue.Item{
+				{ID: "0", Body: body}, {ID: "1", Body: body}, {ID: "2", Body: []byte("nonsense")}})
+			if err == nil || len(results) != 2 || results[0].ID != "1" || results[0].Accepted ||
+				results[0].Errors[0].Code != tc.code || results[1].ID != "2" || results[1].Accepted {
+				t.Fatalf("%+v %v", results, err)
+			}
+		})
+	}
+}
+
+// Two rows with one internal ID, issuer and issue time, and the answer is lost:
+// the one that was never sent must not take the other's document for its own.
+func TestLostResponseWithARepeatedInternalID(t *testing.T) {
+	srv, ep := etatest.New(etatest.Options{TB: t, ClientID: "cid", ClientSecret: "secret"})
+	c, err := eta.New(eta.Options{Endpoints: ep, ClientID: "cid", ClientSecret: "secret",
+		MinInterval: -1, SearchInterval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := invoices(t)[0]
+	second := bytes.Replace(first, []byte(`"description":"d"`), []byte(`"description":"other"`), 1)
+	if bytes.Equal(first, second) {
+		t.Fatal("the two documents are the same")
+	}
+	h := &harness{t: t, srv: srv, store: &store{errs: map[string][]eta.FieldError{}}, clock: time.Now()}
+	for i, b := range [][]byte{first, second} {
+		h.store.rows = append(h.store.rows, &queue.Item{ID: strconv.Itoa(i), Status: queue.Pending, Body: b})
+	}
+	h.runner = &queue.Runner{Store: h.store, Transport: invoice.Transport{Client: c},
+		StatusInterval: -1, Now: func() time.Time { return h.clock }}
+	srv.LoseResponse = true
+	h.run()
+	h.expect(queue.Pending, queue.Invalid)
+	h.run()
+	h.run()
+	h.expect(queue.Valid, queue.Invalid)
+	if e := h.store.errs["1"]; len(e) != 1 || e[0].Code != invoice.CodeDuplicateInternalID {
+		t.Errorf("%+v", e)
+	}
+	srv.Mu.Lock()
+	defer srv.Mu.Unlock()
+	if len(srv.Submissions) != 1 || len(srv.Submissions[0]) != 1 || h.sent(first) != 1 || h.sent(second) != 0 {
+		t.Errorf("sent %d submissions", len(srv.Submissions))
+	}
+}

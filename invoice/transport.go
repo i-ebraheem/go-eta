@@ -47,11 +47,12 @@ type header struct {
 }
 
 // Submit implements queue.Transport. ETA answers by internal ID, so a row
-// repeating an internal ID of the batch is left out of the request and refused.
-// If the request itself fails, that refusal is lost with it and the runner
-// treats the row as sent like the others: a later Lookup can then match it to
-// the other row's document when both have the same issuer and issue time. Keep
-// internal IDs unique.
+// repeating an internal ID of the batch is left out of the request and refused,
+// as is a row whose body cannot be read. Those refusals are returned even when
+// the request fails, so the runner does not take such a row for sent. Keep
+// internal IDs unique: a repeat in another batch is not caught here, and a
+// Lookup can match it to the other row's document when both have the same
+// issuer and issue time.
 func (t Transport) Submit(ctx context.Context, items []queue.Item) ([]queue.Result, error) {
 	var results []queue.Result
 	var docs [][]byte
@@ -77,7 +78,7 @@ func (t Transport) Submit(ctx context.Context, items []queue.Item) ([]queue.Resu
 	}
 	res, err := Submit(ctx, t.Client, docs)
 	if err != nil {
-		return nil, err
+		return results, err // only the refusals above
 	}
 	for _, a := range res.AcceptedDocuments {
 		if id, ok := ids[a.InternalID]; ok {

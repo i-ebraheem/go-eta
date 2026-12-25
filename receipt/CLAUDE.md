@@ -32,6 +32,7 @@ Identity:
 - The queue must be `Ordered`, so no receipt overtakes the one it names as previous [transport.go:Transport]
 
 Content:
+- The seller's country is two letters A to Z and the currency three, after upper-casing (the currency is trimmed too) [build.go:letters]
 - `Return` needs `ReferenceUUID`; a `Sale` refuses it; `ReturnWithoutReference` needs `DocumentUseReason` (I or B) and `SalesIssuedAt` [build.go:header]
 - 1 to 300 lines; a line needs taxes or `NoTax`, never both. An exempt item is a zero-rate T1 [build.go:line]
 - `TaxInclusive` with taxes needs exactly one T1; the unit price sent excludes the tax [build.go:line]
@@ -49,6 +50,7 @@ Submission and status:
 - `Lookup` returns `queue.ErrNotFound` only on ETA's 404 or a stored body without a uuid. `ErrNotFound` leads to resending, so do not widen it [transport.go:Lookup]
 - An `Invalid` receipt's reasons are read from its submission; if that call fails the status check fails and the row waits [transport.go:state, transport.go:errorsOf]
 - A refusal is matched to its row by uuid, or else by a receipt number unique in the batch [transport.go:Submit]
+- `Transport.Submit` returns its own refusals (`CodeBadBody`, `CodeDuplicateUUID`) even when the request fails, so those rows are not taken for sent [transport.go:Submit]
 - An answer without a status, list or content is an error, never "nothing there" [api.go:errNoList, api.go:GetDetails, api.go:Raw]
 
 ## Side Effects
