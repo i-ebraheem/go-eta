@@ -68,8 +68,9 @@
 <tr><td>429</td><td>not counted; wait Retry-After or 60 s; the whole pass stops</td><td><a class="src" href="#/read/queue/runner.go?L=135">line 135</a></td></tr>
 <tr><td>401, 403</td><td>not counted; 15 minutes; never the row's fault</td><td><a class="src" href="#/read/queue/runner.go?L=144">line 144</a></td></tr>
 <tr><td>422, same submission again</td><td>attempt counted; wait Retry-After or 60 s</td><td><a class="src" href="#/read/queue/runner.go?L=138">line 138</a></td></tr>
-<tr><td>400 or 413 for a batch</td><td>attempt undone, rows resent one by one</td><td><a class="src" href="#/read/queue/runner.go?L=732">line 732</a></td></tr>
-<tr><td>A document refused</td><td><code>invalid</code>, but if an earlier send may have delivered it, look up first</td><td><a class="src" href="#/read/queue/runner.go?L=815">line 815</a></td></tr>
+<tr><td>400 or 413 for a batch</td><td>attempt undone, rows resent one by one</td><td><a class="src" href="#/read/queue/runner.go?L=737">line 737</a></td></tr>
+<tr><td>A document refused</td><td><code>invalid</code>, but if an earlier send may have delivered it, look up first</td><td><a class="src" href="#/read/queue/runner.go?L=871">line 871</a></td></tr>
+<tr><td>A row the transport left out of a failed request, such as a repeated internal ID</td><td>refused at once and not counted as sent; looked up first only if it was sent before</td><td><a class="src" href="#/read/queue/runner.go?L=835">line 835</a></td></tr>
 <tr><td>Lookup itself fails</td><td>put off; never marked invalid</td><td><a class="src" href="#/read/queue/runner.go?L=555">line 555</a></td></tr>
 <tr><td>Ordered mode</td><td>stops at the first row not due or put off</td><td><a class="src" href="#/read/queue/runner.go?L=26">line 26</a></td></tr>
 </table>
@@ -138,9 +139,9 @@ const ref = n => ` <a class="src" href="#/read/${F}?L=${n}">:${n}</a>`;
 const LN = {
   notdue: 501, lookup: 536, found: 659,
   nf: 551, lfail: 555,
-  save: 690, ok: 786, split: 734,
-  refuse: 815, fail: 757, all: 474,
-  poll: 846, block: 307,
+  save: 690, ok: 800, split: 742,
+  refuse: 871, fail: 771, all: 474,
+  poll: 902, block: 307,
 };
 function init() {
   const mode = $('[data-in=mode]'), ordered = $('[data-in=ordered]'), index = $('[data-in=index]');

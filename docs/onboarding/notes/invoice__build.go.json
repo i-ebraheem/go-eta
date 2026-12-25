@@ -120,301 +120,308 @@
   },
   {
    "from": 145,
-   "to": 154,
+   "to": 150,
+   "title": "letters: what an ISO code looks like",
+   "note": "True when the text is exactly `n` letters from A to Z. Country and currency codes are checked with it, after upper-casing.",
+   "go": "`strings.Trim` removes every A to Z from both ends; anything left over is some other character."
+  },
+  {
+   "from": 151,
+   "to": 159,
    "title": "Checking an address",
-   "note": "The country must be two characters (the ISO code, such as EG), and governorate, city, street and building number must be filled.",
-   "watch": "Only the length of the country code is checked, not whether it is a real country.",
+   "note": "The country must be two letters (the ISO code, such as EG), and governorate, city, street and building number must be filled.",
+   "watch": "Only the form of the country code is checked: it is not compared with a country list.",
    "lines": {
-    "148": "`field+\".country\"` builds a path such as `issuer.address.country`."
+    "153": "`field+\".country\"` builds a path such as `issuer.address.country`."
    }
   },
   {
-   "from": 155,
-   "to": 163,
+   "from": 160,
+   "to": 168,
    "title": "digitsOnly",
    "note": "True when the text is non-empty and every character is 0 to 9.",
    "go": "`for _, r := range s` walks a string character by character; `r` is a **rune**, one Unicode character.",
    "lines": {
-    "162": "An empty string has no bad character, so it must be excluded here."
+    "167": "An empty string has no bad character, so it must be excluded here."
    }
   },
   {
-   "from": 164,
-   "to": 174,
+   "from": 169,
+   "to": 179,
    "title": "Checking the issuer",
    "note": "The seller needs an activity code, must be a business (`B`), and needs an ID, name, branch ID and full address."
   },
   {
-   "from": 175,
-   "to": 186,
+   "from": 180,
+   "to": 192,
    "title": "ValidateIssuer",
-   "note": "The same seller checks, offered on their own so your application can test its settings before sending anything.",
+   "note": "The same seller checks, offered on their own so your application can test its settings before sending anything. It upper-cases the country first, as `Build` does, so `eg` passes both.",
    "watch": "The comment warns: do not return these errors from `queue.Runner.Prepare`. There a field error marks the row invalid for good, although the fault is in your settings and not in the document. Wrap such problems with `queue.Hold`.",
    "go": "It returns `nil` explicitly when the list is empty. Returning the empty `c.errs` slice as an `error` would give an interface that is **not** equal to `nil`, a classic Go trap."
   },
   {
-   "from": 187,
-   "to": 198,
+   "from": 193,
+   "to": 204,
    "title": "Checking the buyer: by type",
    "note": "A business (`B`) or foreigner (`F`) needs ID, name and address. A person (`P`) is judged later, because it depends on the total. Anything else is refused.",
    "go": "A case can be only a comment: it matches and does nothing, which keeps it out of `default`."
   },
   {
-   "from": 199,
-   "to": 207,
+   "from": 205,
+   "to": 213,
    "title": "Checking the buyer: the business ID",
    "note": "A business buyer's ID cannot equal the seller's, and may contain digits only. An empty ID was already reported as required."
   },
   {
-   "from": 208,
-   "to": 221,
+   "from": 214,
+   "to": 227,
    "title": "Extra rules for exports",
    "note": "An export goes from a seller in Egypt to a foreign buyer outside it. If the buyer is not type `F`, it stops there, since the next check would add noise."
   },
   {
-   "from": 222,
-   "to": 232,
+   "from": 228,
+   "to": 238,
    "title": "Delivery: copy and tidy",
-   "note": "An absent or completely empty delivery block becomes `nil`, so it does not appear in the JSON. Otherwise a copy is made and the country of origin is upper-cased and length checked.",
+   "note": "An absent or completely empty delivery block becomes `nil`, so it does not appear in the JSON. Otherwise a copy is made and the country of origin is upper-cased and, when given, must be two letters.",
    "why": "Working on a copy means `Build` never changes your `Input`.",
    "go": "`*d == (Delivery{})` compares the whole struct with an empty one. `out := *d` copies the struct the pointer refers to."
   },
   {
-   "from": 233,
-   "to": 244,
+   "from": 239,
+   "to": 250,
    "title": "Delivery: the weights",
    "note": "Each given weight is checked and then copied to a new variable, so the document holds its own number.",
    "why": "Copying a struct copies its pointers, not what they point at. Without this, changing your weight later would change the built document.",
    "go": "`v := *w; return &v` makes a fresh value and returns its address. Go keeps it alive as long as something points to it.",
    "lines": {
-    "237": "Records an error for a negative or broken weight; building goes on."
+    "243": "Records an error for a negative or broken weight; building goes on."
    }
   },
   {
-   "from": 245,
-   "to": 256,
+   "from": 251,
+   "to": 262,
    "title": "Build: which kind of document?",
    "note": "`Build` starts an error collector, works out whether this is an export and whether it is a note, and refuses unknown types. All output amounts are pounds, rounded to 5 decimals with halves going away from zero.",
    "watch": "ETA refuses an issue time in the future. `Build` uses your time as given, so allow for a clock that runs ahead.",
    "go": "`slices.Contains([]string{...}, x)` asks whether a list holds a value."
   },
   {
-   "from": 257,
-   "to": 267,
+   "from": 263,
+   "to": 273,
    "title": "Build: version, time, number",
    "note": "An empty version means 1.0. The issue time and your internal ID are required.",
    "go": "`IssuedAt.IsZero()` is true for a `time.Time` nobody set."
   },
   {
-   "from": 268,
-   "to": 275,
+   "from": 274,
+   "to": 281,
    "title": "Build: clean up the parties",
    "note": "Country codes are upper-cased, the buyer's branch ID is removed, IDs are trimmed, then both parties are checked.",
    "go": "`issuer, receiver := in.Issuer, in.Receiver` copies the structs, so these edits do not touch your `Input`."
   },
   {
-   "from": 276,
-   "to": 284,
+   "from": 282,
+   "to": 290,
    "title": "Build: delivery date",
    "note": "Exports get their extra checks and must have a delivery date. Any date given must read as year, month, day.",
    "go": "`time.DateOnly` is the built-in format `2006-01-02`."
   },
   {
-   "from": 285,
-   "to": 294,
+   "from": 291,
+   "to": 300,
    "title": "Build: the header",
    "note": "The document is filled with everything that needs no arithmetic. The issue time is converted to UTC (universal time) and cut to whole seconds.",
    "why": "`TaxTotals` starts as an empty list so that the JSON shows `[]` and not `null` when there are no taxes.",
    "lines": {
-    "289": "The final `Z` marks UTC.",
-    "292": "Calls `delivery`, which may also add errors."
+    "295": "The final `Z` marks UTC.",
+    "298": "Calls `delivery`, which may also add errors."
    }
   },
   {
-   "from": 295,
-   "to": 306,
+   "from": 301,
+   "to": 312,
    "title": "Build: payment and references",
    "note": "A non-empty payment block is copied. A credit or debit note must refer to at least one original, none of them blank. A plain invoice must refer to nothing.",
    "why": "A note's original has to be accepted by ETA first, because only then does it have a UUID to point at.",
    "lines": {
-    "300": "`slices.Clone` copies the list, so later edits to yours do not reach the document."
+    "306": "`slices.Clone` copies the list, so later edits to yours do not reach the document."
    }
   },
   {
-   "from": 307,
-   "to": 316,
+   "from": 313,
+   "to": 322,
    "title": "Build: currency",
-   "note": "No currency means EGP. Otherwise it must be three characters. `rate` starts at 1, so pound amounts are left as they are."
+   "note": "No currency means EGP. Otherwise it must be three letters, after trimming and upper-casing. `rate` starts at 1, so pound amounts are left as they are."
   },
   {
-   "from": 317,
-   "to": 326,
+   "from": 323,
+   "to": 332,
    "title": "Build: exchange rate",
    "note": "A foreign currency needs a rate above zero. A pound document may only have no rate or exactly 1.",
    "lines": {
-    "323": "A stray rate on a pound document is reported, not silently ignored."
+    "329": "A stray rate on a pound document is reported, not silently ignored."
    }
   },
   {
-   "from": 327,
-   "to": 331,
+   "from": 333,
+   "to": 337,
    "title": "Build: ready for the lines",
    "note": "At least one line is required. Then the variables that add up the lines are prepared.",
    "lines": {
-    "330": "Money per tax type, such as all T1 together."
+    "336": "Money per tax type, such as all T1 together."
    }
   },
   {
-   "from": 332,
-   "to": 340,
+   "from": 338,
+   "to": 346,
    "title": "Each line: what is it?",
    "note": "`key` is the path used in errors, such as `lines[0]`. Description, item type, item code and unit are checked.",
    "go": "`fmt.Sprintf` builds a string from a pattern. `range` gives the position `i` and a copy `l` of each line."
   },
   {
-   "from": 341,
-   "to": 349,
+   "from": 347,
+   "to": 355,
    "title": "Each line: weights",
    "note": "Export lines must have a weight unit and a positive weight. Other lines must not have either."
   },
   {
-   "from": 350,
-   "to": 357,
+   "from": 356,
+   "to": 363,
    "title": "Each line: the numbers",
    "note": "Quantity must be above zero, unit price not negative, and the discount rate between 0 and 100.",
    "lines": {
-    "354": "`Cmp` returns 1 when the left value is larger. It only runs if the rate is usable."
+    "360": "`Cmp` returns 1 when the left value is larger. It only runs if the rate is usable."
    }
   },
   {
-   "from": 358,
-   "to": 364,
+   "from": 364,
+   "to": 370,
    "title": "Each line: a discount given as an amount",
    "note": "`discounted` remembers whether this line really has a discount. A discount amount is refused when a rate is also set."
   },
   {
-   "from": 365,
-   "to": 372,
+   "from": 371,
+   "to": 378,
    "title": "Each line: is the amount sensible?",
    "note": "It is also refused when negative, or when bigger than quantity times price. Only a good amount is kept in `amount`.",
    "go": "An empty `case` (line 365) is on purpose: `nonNegative` has already recorded the error, and nothing else should happen.",
    "lines": {
-    "366": "Compared in the document currency, before any conversion."
+    "372": "Compared in the document currency, before any conversion."
    }
   },
   {
-   "from": 373,
-   "to": 379,
+   "from": 379,
+   "to": 385,
    "title": "Each line: price and sales",
    "note": "The price is converted to pounds first. Sales is quantity times that price, and the discount from the rate is computed.",
    "go": "`Mul`, `Sub` and `Percent` are methods because `eta.Amount` is not a built-in number type.",
    "lines": {
-    "379": "`Percent(rate)` is rate percent of `sales`."
+    "385": "`Percent(rate)` is rate percent of `sales`."
    }
   },
   {
-   "from": 380,
-   "to": 390,
+   "from": 386,
+   "to": 396,
    "title": "Each line: discount and net",
    "note": "A discount given as an amount replaces the rate's result, converted too when needed. Net is sales minus discount.",
    "why": "Converting and rounding separately can leave a full discount a tiny bit larger than the sales, so it is capped."
   },
   {
-   "from": 391,
-   "to": 402,
+   "from": 397,
+   "to": 408,
    "title": "Each line: your booked net wins",
    "note": "If you gave `Net`, `taxcalc.Booked` accepts it when it is within 0.01 of the computed one and reports it otherwise. The discount is then recomputed as sales minus net, so the three numbers still add up. A line with no discount, or one whose discount would go negative, gets sales equal to net.",
    "watch": "On a foreign currency line a booked net is refused.",
    "go": "The last argument is a function written on the spot: `Booked` calls it to report a problem, and it adds the field name.",
    "lines": {
-    "399": "`eta.Amount{}` is zero."
+    "405": "`eta.Amount{}` is zero."
    }
   },
   {
-   "from": 403,
-   "to": 412,
+   "from": 409,
+   "to": 418,
    "title": "Each line: other amounts",
    "note": "`convert` turns a document-currency amount into pounds. Value difference may be negative but must be a real number; items discount may not be negative."
   },
   {
-   "from": 413,
-   "to": 418,
+   "from": 419,
+   "to": 424,
    "title": "Each line: taxes or NoTax",
    "note": "A line has taxes or says `NoTax`, never both and never neither."
   },
   {
-   "from": 419,
-   "to": 426,
+   "from": 425,
+   "to": 432,
    "title": "Each line: compute the taxes",
    "note": "The line is described to `taxcalc`, which returns the tax amounts, the taxable fees and the line total. `T2IncludesT3` makes T2 (table tax) include T3 (a fixed table tax) in its base, following the official invoice sample.",
    "go": "`c.add` without parentheses passes the method itself, already bound to `c`, as the reporting function.",
    "lines": {
-    "423": "Fixed amounts are converted. A booked `Amount` is passed as is, since it is pounds by definition."
+    "429": "Fixed amounts are converted. A booked `Amount` is passed as is, since it is pounds by definition."
    }
   },
   {
-   "from": 427,
-   "to": 438,
+   "from": 433,
+   "to": 444,
    "title": "Each line: assemble it",
    "note": "The output line is filled from the input and the computed values. Export lines also get their weights.",
    "lines": {
-    "432": "`AmountEGP` is the converted unit price.",
-    "436": "`w` is a fresh copy, so its address is safe to keep."
+    "438": "`AmountEGP` is the converted unit price.",
+    "442": "`w` is a fresh copy, so its address is safe to keep."
    }
   },
   {
-   "from": 439,
-   "to": 450,
+   "from": 445,
+   "to": 456,
    "title": "Each line: foreign price, discount, taxes",
    "note": "A foreign line also records the original price and rate. A discount block is added when there is an amount or a rate. Each tax is copied in your order, and added to the document's total for that type.",
    "go": "`res.Amounts` runs parallel to `l.Taxes`: position `j` in one belongs to position `j` in the other. A missing map key reads as zero, so the first `Add` works."
   },
   {
-   "from": 451,
-   "to": 458,
+   "from": 457,
+   "to": 464,
    "title": "Each line: overflow and sums",
    "note": "A number too large to hold is reported. Then the line is appended and its values are added to the running sums.",
    "why": "Overflow is sticky: any sum that includes a broken line is broken too, so it cannot sneak into a total."
   },
   {
-   "from": 459,
-   "to": 466,
+   "from": 465,
+   "to": 472,
    "title": "Document totals",
    "note": "The extra discount is checked and converted. The totals are stored. The grand total is the sum of line totals minus the extra discount.",
    "watch": "`totalDiscountAmount` holds only line discounts; the extra discount has its own field."
   },
   {
-   "from": 467,
-   "to": 477,
+   "from": 473,
+   "to": 483,
    "title": "Tax totals in a fixed order",
    "note": "The tax types are sorted by length, then alphabetically, which puts T2 before T10.",
    "why": "Go gives a map's keys in random order. Without sorting, the same input could produce different JSON on each run.",
    "go": "`cmp.Or` returns its first non-zero argument: compare lengths, and only if equal compare the text."
   },
   {
-   "from": 478,
-   "to": 483,
+   "from": 484,
+   "to": 489,
    "title": "Sanity of the totals",
    "note": "Totals must be in range, and the extra discount must not push the total below zero."
   },
   {
-   "from": 484,
-   "to": 494,
+   "from": 490,
+   "to": 500,
    "title": "Naming the buyer",
    "note": "The threshold is yours or 25,000. A person buying for that much or more needs an ID and a name, unless the check is turned off.",
    "watch": "The comparison uses the total in pounds, after tax and after the extra discount.",
    "lines": {
-    "485": "Zero means \"use the default\", not \"everyone must be named\".",
-    "491": "`>= 0` includes a total exactly equal to the threshold."
+    "491": "Zero means \"use the default\", not \"everyone must be named\".",
+    "497": "`>= 0` includes a total exactly equal to the threshold."
    }
   },
   {
-   "from": 495,
-   "to": 499,
+   "from": 501,
+   "to": 505,
    "title": "The verdict",
    "note": "Any recorded problem means no document: you get only the errors. Otherwise you get the finished, still unsigned, document.",
    "lines": {
-    "496": "Never a half-right document together with errors."
+    "502": "Never a half-right document together with errors."
    }
   }
  ],

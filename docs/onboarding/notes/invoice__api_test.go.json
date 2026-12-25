@@ -114,6 +114,20 @@
    "to": 397,
    "title": "Empty answers are errors",
    "note": "The server replies `{}` to everything. `Recent`, `GetDetails` and `GetSubmission` must all return an error."
+  },
+  {
+   "from": 398,
+   "to": 422,
+   "title": "A fake search with several pages",
+   "note": "Answers each search with one of the given pages. The continuation token is simply the number of the next page, and the last page says the search has ended.",
+   "go": "`pages ...string` is a **variadic** parameter: the caller passes any number of strings."
+  },
+  {
+   "from": 423,
+   "to": 452,
+   "title": "Reading past an unknown status",
+   "note": "A first page holds a match whose status the library does not know. A later valid or submitted match must be returned instead. When nothing better follows, the unknown one is kept, and a broken later page is an error.",
+   "why": "Stopping at the first unknown match could report a document other than the live one."
   }
  ],
  "quiz": [

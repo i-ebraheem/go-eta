@@ -65,7 +65,7 @@ async function tab(label) {
     await t.ev('document.fonts.ready.then(()=>new Promise(r=>setTimeout(r,120)))');
   };
   const ready = async () => { for (let i = 0; i < 200; i++) { await sleep(60); if (await t.ev('!window.__old && document.readyState==="complete" && !!document.querySelector("main>*")').catch(() => false)) return; } throw new Error('page did not load'); };
-  t.reload = async () => { await t.ev('window.__old=1'); await s('Page.reload'); await ready(); await t.ev('document.fonts.ready.then(()=>1)'); };
+  t.reload = async () => { await sleep(300); await t.ev('window.__old=1'); await s('Page.reload'); await ready(); await t.ev('document.fonts.ready.then(()=>1)'); };
   t.key = async (key, code = key, mod = 0) => {
     const windowsVirtualKeyCode = { Escape: 27, Enter: 13 }[key];
     await s('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers: mod, text: key === 'Enter' ? '\r' : key.length === 1 && !mod ? key : undefined });

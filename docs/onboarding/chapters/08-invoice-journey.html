@@ -47,17 +47,17 @@
 	}
 	of(2, t2Base)
 	of(1, base.Add(sum(3, 3)).Add(sum(2, 2)))</code></pre></figure>
-<div class="callout"><p><b>Small print that bites.</b> T5 to T12 count as "taxable fees" and join the base; T13 to T20 are added to the total but not to the base. For invoices T3 is in the T2 base (<a class="src" href="#/read/invoice/build.go?L=420">invoice/build.go:420</a>); receipts leave it out. If your books already rounded a figure, pass it as a booked value: it wins, as long as it is within 0.01 of the computed one (<a class="src" href="#/read/internal/taxcalc/taxcalc.go?L=73">internal/taxcalc/taxcalc.go:73</a>).</p></div>
+<div class="callout"><p><b>Small print that bites.</b> T5 to T12 count as "taxable fees" and join the base; T13 to T20 are added to the total but not to the base. For invoices T3 is in the T2 base (<a class="src" href="#/read/invoice/build.go?L=426">invoice/build.go:426</a>); receipts leave it out. If your books already rounded a figure, pass it as a booked value: it wins, as long as it is within 0.01 of the computed one (<a class="src" href="#/read/internal/taxcalc/taxcalc.go?L=73">internal/taxcalc/taxcalc.go:73</a>).</p></div>
 
 <h2>Where the functions are</h2>
 <table class="plain">
 <tr><th>Station</th><th>Code</th></tr>
 <tr><td>Input</td><td><a class="src" href="#/read/invoice/build.go?L=31">invoice/build.go:31</a></td></tr>
-<tr><td>Build</td><td><a class="src" href="#/read/invoice/build.go?L=250">invoice/build.go:250</a> and <a class="src" href="#/read/internal/taxcalc/taxcalc.go?L=95">internal/taxcalc/taxcalc.go:95</a></td></tr>
+<tr><td>Build</td><td><a class="src" href="#/read/invoice/build.go?L=256">invoice/build.go:256</a> and <a class="src" href="#/read/internal/taxcalc/taxcalc.go?L=95">internal/taxcalc/taxcalc.go:95</a></td></tr>
 <tr><td>Sign</td><td><a class="src" href="#/read/invoice/sign.go?L=43">invoice/sign.go:43</a></td></tr>
 <tr><td>Stored row</td><td><a class="src" href="#/read/queue/queue.go?L=98">queue/queue.go:98</a></td></tr>
-<tr><td>Submit</td><td><a class="src" href="#/read/invoice/api.go?L=29">invoice/api.go:29</a>, <a class="src" href="#/read/invoice/transport.go?L=55">invoice/transport.go:55</a></td></tr>
-<tr><td>Status</td><td><a class="src" href="#/read/invoice/transport.go?L=181">invoice/transport.go:181</a></td></tr>
+<tr><td>Submit</td><td><a class="src" href="#/read/invoice/api.go?L=29">invoice/api.go:29</a>, <a class="src" href="#/read/invoice/transport.go?L=56">invoice/transport.go:56</a></td></tr>
+<tr><td>Status</td><td><a class="src" href="#/read/invoice/transport.go?L=182">invoice/transport.go:182</a></td></tr>
 </table>
 <p>In an application the queue usually does the middle for you: you insert a row without a body and give the runner a <code>Prepare</code> function that builds and signs it. See <a href="#/learn/queue">the queue</a>. Next on this line: <a href="#/learn/signing">what the signature is</a>.</p>
 </section>

@@ -93,6 +93,20 @@
    "to": 268,
    "title": "A mistyped code type",
    "note": "`Create` with the type `EG5` must return a field error on `items[0].codeType`, and the fake server must have received no request."
+  },
+  {
+   "from": 269,
+   "to": 290,
+   "title": "Empty answers: the two searches",
+   "note": "Each search is wrapped in a small function that returns how many items came back, so both can run through the same cases.",
+   "go": "A `map` of functions is a compact way to run one set of cases against several calls."
+  },
+  {
+   "from": 291,
+   "to": 305,
+   "title": "No body is an error, an empty list is not",
+   "note": "An empty body, one with only white space and a 204 (no content) must each fail. `[]` and a `result` of `[]` must give no items and no error.",
+   "why": "Without the check, a broken answer would read as \"nothing found\"."
   }
  ],
  "quiz": [

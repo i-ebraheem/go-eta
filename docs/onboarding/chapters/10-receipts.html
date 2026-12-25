@@ -26,7 +26,7 @@
 	}
 	return id, nil
 }</code></pre></figure>
-<p><a class="src" href="#/read/receipt/build.go?L=494">Build</a> does this last, puts the uuid into the header and writes the final JSON. Store <code>Body</code> and <code>UUID</code> with the sale, in the same transaction.</p>
+<p><a class="src" href="#/read/receipt/build.go?L=499">Build</a> does this last, puts the uuid into the header and writes the final JSON. Store <code>Body</code> and <code>UUID</code> with the sale, in the same transaction.</p>
 
 <h2>The chain</h2>
 <p>Each receipt's header has <code>previousUUID</code>: the uuid of the previous receipt of the same <button type="button" class="term" data-term="pos">point of sale</button>. Like numbered pages that each quote the page before. Below are three receipts built by the Go code. Edit the middle one and watch.</p>

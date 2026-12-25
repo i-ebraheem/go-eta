@@ -220,41 +220,47 @@
   },
   {
    "from": 202,
-   "to": 212,
+   "to": 205,
    "title": "Transport: talking to ETA",
-   "note": "One transport per kind of document; the `invoice` and `receipt` packages each provide one. `Submit` sends the stored bodies in one request. `Status` asks about an accepted one.",
-   "why": "Returning `*eta.APIError` when ETA answered lets the runner tell a wrong password from a dead network. Any other error is read as: maybe it arrived, maybe not.",
+   "note": "One transport per kind of document; the `invoice` and `receipt` packages each provide one.",
+   "why": "Returning `*eta.APIError` when ETA answered lets the runner tell a wrong password from a dead network. Any other error is read as: maybe it arrived, maybe not."
+  },
+  {
+   "from": 206,
+   "to": 217,
+   "title": "Transport: the two methods",
+   "note": "`Submit` sends the stored bodies in one request. `Status` asks about an accepted one.\n\nA failed `Submit` may still hand back refusals of items it never put in the request.",
    "lines": {
-    "208": "Rows left out of the results are retried later."
+    "207": "Rows left out of the results are retried later.", "209": "A row refused this way must not be treated as sent."
    }
   },
   {
-   "from": 213,
-   "to": 220,
+   "from": 218,
+   "to": 225,
    "title": "Lookuper: did it arrive?",
    "note": "An optional ability: search ETA for a document that was maybe sent. The runner asks before resending, and before marking a row invalid after an earlier send.",
    "why": "This is the safety net for lost answers. A transport without it is simply resent.",
    "go": "Optional interfaces like this are detected at run time with a type assertion."
   },
   {
-   "from": 221,
-   "to": 232,
+   "from": 226,
+   "to": 237,
    "title": "Limits and Limiter",
    "note": "How big one request may be: number of documents, total bytes, and the bytes of the wrapper around them (the envelope). A transport can declare these.",
    "lines": {
-    "225": "Commas between documents are counted separately by the runner."
+    "230": "Commas between documents are counted separately by the runner."
    }
   },
   {
-   "from": 233,
-   "to": 238,
+   "from": 238,
+   "to": 243,
    "title": "Change",
    "note": "One status move made during a pass, so your application can react to it.",
    "go": "`From, To Status` declares two fields of the same type on one line."
   },
   {
-   "from": 239,
-   "to": 246,
+   "from": 244,
+   "to": 251,
    "title": "Report",
    "note": "The summary of one pass: what changed, how many documents went into requests, how many status answers came back, how many rows were put off and why.",
    "watch": "`Sent` counts documents put into requests, so a batch that is split and resent counts them again. `Failures` is separate from the error `RunOnce` returns: ETA trouble goes here."

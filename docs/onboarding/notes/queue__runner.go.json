@@ -649,141 +649,187 @@
    "from": 715,
    "to": 724,
    "title": "deliver: mark rows as in the air",
-   "note": "Count the documents for the report and put each claimed row in `sending`.",
+   "note": "Count the documents for the report and put each claimed row in `sending`. A row the transport turns out to have refused itself is taken off the count again later.",
    "why": "From this moment a claim must not be released until the outcome is saved."
   },
   {
    "from": 725,
-   "to": 731,
+   "to": 736,
    "title": "deliver: the request",
-   "note": "Call the transport. If it failed and the context has ended, return without saving anything. Otherwise classify and report the failure.",
+   "note": "Call the transport. If it failed and the context has ended, return without saving anything. Otherwise classify and report the failure, then settle the rows the transport refused itself: `batch` becomes only the rows that were really in the request. If looking one of them up met a rate limit or refused access, that becomes the failure for all.",
    "why": "A cancelled request may still have reached ETA. Writing nothing leaves `Attempts` raised and the claim in place, so nobody resends for up to 10 minutes. `TestUnsavedSendWaitsForTheClaimToExpire` shows a second runner doing nothing at 0 and 9 minutes, then only looking up.",
-   "watch": "With a store that is not a `Claimer` there is no waiting period: the row is due at once. The lookup still happens first, if the transport has one."
+   "watch": "With a store that is not a `Claimer` there is no waiting period: the row is due at once. The lookup still happens first, if the transport has one.",
+   "lines": {
+    "733": "From here on `batch` no longer holds the refused rows."
+   }
   },
   {
-   "from": 732,
-   "to": 739,
+   "from": 737,
+   "to": 747,
    "title": "deliver: a bad batch of many",
-   "note": "A 400 or 413 on several documents: nothing was accepted, so write each row's previous `Attempts` back, keep the claim, and ask `send` to resend them singly.",
+   "note": "A 400 or 413 on several documents: nothing was accepted, so write each row's previous `Attempts` back, keep the claim, and ask `send` to resend them singly. If no row is left after the refusals, there is nothing more to do.",
    "why": "Without undoing the attempt, every innocent row would now look possibly delivered and cause a lookup.",
    "lines": {
-    "737": "The body is not in this Update, so the stored one stays."
+    "745": "The body is not in this Update, so the stored one stays."
    }
   },
   {
-   "from": 740,
-   "to": 751,
+   "from": 748,
+   "to": 757,
    "title": "deliver: collect the rows to resend",
-   "note": "A lost claim is reported and, in ordered mode, ends the resend list there. A store error aborts. Otherwise the row joins `resend`.",
+   "note": "A lost claim is reported and, in ordered mode, ends the resend list there. A store error aborts. Otherwise the row joins `resend`. In ordered mode the list also stops before a refused row that is still pending.",
    "why": "Keeping claims through the split stops a second runner from grabbing rows that are about to be sent. `TestSplitBatchKeepsItsClaims` runs one during each single request and it sends nothing.",
    "lines": {
-    "747": "it is from kept, so it carries the old Attempts."
+    "755": "it is from kept, so it carries the old Attempts."
    }
   },
   {
-   "from": 752,
-   "to": 755,
+   "from": 758,
+   "to": 763,
+   "title": "deliver: nothing overtakes a refused row",
+   "note": "In ordered mode, the resend list stops before a refused row that is still pending. `ahead` is how many rows of the request came before it.",
+   "why": "A later receipt names an earlier one as previous, so it must not arrive first."
+  },
+  {
+   "from": 764,
+   "to": 769,
    "title": "deliver: a single bad document",
-   "note": "Now the culprit is known. `refuse` marks it `Invalid`, unless an earlier send may have delivered it. The second argument counts this send so `refuse` can tell; the stored `Attempts` does not, because a 400 delivered nothing.",
+   "note": "Only one row was really in the request, so it is the culprit. `refuse` marks it `Invalid`, unless an earlier send may have delivered it: then it looks it up first. If that lookup cannot settle it, the count that includes this send is kept.",
    "why": "`TestRefusalAfterEarlierSendIsLookedUp` covers this for 400 and 413."
   },
   {
-   "from": 756,
-   "to": 768,
+   "from": 770,
+   "to": 782,
    "title": "deliver: other failures, row by row",
    "note": "For each row, decide whether this send counts, and how long to wait. With no fixed delay, use back-off, stretched if ETA asked for longer with `Retry-After`.",
    "why": "Counting only what may have arrived is what lets `RebuildUnsent` rebuild after a 429 but not after a 500, as `TestRebuildUnsent` shows."
   },
   {
-   "from": 769,
-   "to": 775,
+   "from": 783,
+   "to": 789,
    "title": "deliver: save the deferrals",
    "note": "Defer each row, going on past lost claims, and tell `send` the request failed.",
    "why": "These saves leave `ClaimUntil` zero, so they release the claim: the row's state now records everything needed, including that it may be at ETA."
   },
   {
-   "from": 776,
-   "to": 788,
+   "from": 790,
+   "to": 802,
    "title": "deliver: read the answers",
    "note": "The request worked. Index the results by row ID. A row ETA accepted, with a UUID (ETA's identifier for the document), becomes `Submitted` with a first poll time.",
    "why": "Looping over `sent`, not over `results`, ensures that a row the answer forgot is still handled.",
    "lines": {
-    "786": "Accepted without a UUID is not trusted; it falls to the default case."
+    "800": "Accepted without a UUID is not trusted; it falls to the default case."
    }
   },
   {
-   "from": 789,
-   "to": 799,
+   "from": 803,
+   "to": 810,
    "title": "deliver: ETA refused this one",
-   "note": "Give a reason if ETA gave none, then go through `refuse`, which may look the document up first. Carry over whether something was deferred or everyone is blocked.",
+   "note": "Go through `refuse` with ETA's reasons, which may look the document up first. Here this send is counted, so more than one attempt means an earlier send. Carry over whether something was deferred or everyone is blocked.",
    "why": "A refusal of a resent row often just means ETA already has it. Marking it invalid without asking would make your books disagree with the tax authority."
   },
   {
-   "from": 800,
-   "to": 810,
+   "from": 811,
+   "to": 820,
    "title": "deliver: not mentioned",
    "note": "A row missing from the answer is deferred with back-off and the code `missing`, its attempt kept. Every row's save error is joined, and the loop goes on.",
    "why": "Silence is not proof either way. The `store failure after the request` case of `TestUnusedClaimsAreReleased` shows one failed save leaving only that row claimed while the others are saved."
   },
   {
-   "from": 811,
-   "to": 820,
-   "title": "refuse: first send or not",
-   "note": "If the transport cannot look up, or this was the only send (`attempts` is 1), the refusal is final: save `Invalid`.",
+   "from": 821,
+   "to": 829,
+   "title": "reasons: why a row is refused",
+   "note": "The errors of a result, or a stand-in when it gives none. ETA's refusals and the transport's own share it."
+  },
+  {
+   "from": 830,
+   "to": 842,
+   "title": "settleRefused: find the refused rows",
+   "note": "After a failed call, only results that are **not** accepted count. They are indexed by row ID.",
+   "why": "A transport refuses some items itself, such as a repeated internal ID. They were never sent, so treating them as sent could later match them to another row's document.",
+   "watch": "If the program dies, the context ends or a save fails before this runs, such a row still carries the attempt and will be looked up like a sent one."
+  },
+  {
+   "from": 843,
+   "to": 848,
+   "title": "settleRefused: keep the rest",
+   "note": "Rows with no refusal were in the request. They go to `rest`, which the caller treats as the failed batch.",
+   "go": "`batch` holds the rows as they were before this attempt, so their `Attempts` is the old count."
+  },
+  {
+   "from": 849,
+   "to": 855,
+   "title": "settleRefused: record each one",
+   "note": "Take the row off the sent count and refuse it. It was not sent this time, so only an **earlier** attempt calls for a lookup, and the stored count stays the old one. A row left pending, or whose claim is lost, marks where ordered mode must stop."
+  },
+  {
+   "from": 856,
+   "to": 866,
+   "title": "settleRefused: hand back what happened",
+   "note": "Note whether anything was deferred and whether a lookup met a failure that hits every row. One failed save does not stop the others: the errors are joined and returned at the end.",
+   "lines": {
+    "862": "No refused row was left pending, so every request row may be resent."
+   }
+  },
+  {
+   "from": 867,
+   "to": 876,
+   "title": "refuse: could it be at ETA?",
+   "note": "The caller says whether an earlier send may have delivered the document. If not, or if the transport cannot look up, the refusal is final: save `Invalid`.",
    "why": "With no earlier send, ETA cannot have the document from us, so there is nothing to ask."
   },
   {
-   "from": 821,
-   "to": 832,
+   "from": 877,
+   "to": 888,
    "title": "refuse: ask ETA",
    "note": "Look the document up. **Found**: record its real state instead of the refusal. **Not found**: the refusal stands. A cancelled context writes nothing.",
    "why": "`TestRefusalAfterEarlierSendIsLookedUp` shows the found row ending up `valid` although ETA had just refused the resend."
   },
   {
-   "from": 833,
-   "to": 844,
+   "from": 889,
+   "to": 900,
    "title": "refuse: the lookup failed too",
-   "note": "We cannot settle it, so the row stays pending with the count that includes this send, and the next pass looks it up again. A failure that hits everyone is passed up so `send` stops.",
+   "note": "We cannot settle it, so the row stays pending with the count the caller passed, and the next pass looks it up again. A failure that hits everyone is passed up so `send` stops.",
    "why": "Marking it invalid on a guess could bury a document that ETA holds as valid."
   },
   {
-   "from": 845,
-   "to": 855,
+   "from": 901,
+   "to": 911,
    "title": "poll: ask about each row",
    "note": "For each row to check: wait the pacing gap, then call `Status`."
   },
   {
-   "from": 856,
-   "to": 862,
+   "from": 912,
+   "to": 918,
    "title": "poll: a status call failed",
    "note": "Report and classify it. A cancelled context ends the pass instead."
   },
   {
-   "from": 863,
-   "to": 871,
+   "from": 919,
+   "to": 927,
    "title": "poll: refused for everyone",
    "note": "Refused access or a rate limit: defer this row and all that follow, and stop polling. A 404 is excluded: that is one missing document, even though `classify` files it under `auth`.",
    "why": "`TestPollFailures` checks that 429 and 401 make one call for three rows, while 404 makes three.",
    "lines": {
-    "865": "due[i:] is this row and everything after it."
+    "921": "due[i:] is this row and everything after it."
    }
   },
   {
-   "from": 872,
-   "to": 876,
+   "from": 928,
+   "to": 932,
    "title": "poll: only this row's problem",
    "note": "Defer this one by `RetryDelay` with `status_failed` and carry on. The status does not change."
   },
   {
-   "from": 877,
-   "to": 887,
+   "from": 933,
+   "to": 943,
    "title": "poll: record the answer",
    "note": "Only the four ETA verdicts (valid, invalid, rejected, cancelled) replace the status. An empty or other answer keeps the current one. Cancellation and rejection progress is copied, and a still-submitted row gets its next poll time.",
    "why": "An unknown answer must not move a row backwards. `TestPollStates` also shows a `cancelled` row returning to `valid` when ETA reports the cancellation was declined."
   },
   {
-   "from": 888,
-   "to": 893,
+   "from": 944,
+   "to": 949,
    "title": "poll: save and finish",
    "note": "Polling writes carry no claim owner. A lost row (for example one your store no longer has) is reported and the loop continues."
   }

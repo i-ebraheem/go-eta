@@ -71,28 +71,41 @@
   },
   {
    "from": 283,
-   "to": 291,
+   "to": 298,
    "title": "The issuer check alone",
-   "note": "`ValidateIssuer` accepts the sample seller, then reports a missing ID and activity code."
+   "note": "`ValidateIssuer` accepts the sample seller, also with the country written `eg`. It refuses a country that is not two letters, then reports a missing ID and activity code."
   },
   {
-   "from": 292,
-   "to": 325,
+   "from": 299,
+   "to": 332,
    "title": "Discount as an amount",
    "note": "Two helpers build a one line invoice and check its five figures. The first case uses a discount of 33333.33, which no 5 decimal percentage gives exactly, and checks the JSON shows rate 0."
   },
   {
-   "from": 326,
-   "to": 360,
+   "from": 333,
+   "to": 367,
    "title": "Booked nets and foreign discounts",
    "note": "A booked net changes the discount, and one above the sales removes it. Then a euro invoice is checked. In the last case rounding during conversion makes the discount (0.00004) larger than the sales (0.00003), and the test expects it to be cut back to the sales, leaving a net of 0.",
    "watch": "This is the cap in `build.go` that limits a discount to the sales. The amounts are tiny on purpose: only there does rounding to 5 decimals make the two differ this way."
   },
   {
-   "from": 361,
-   "to": 372,
+   "from": 368,
+   "to": 379,
    "title": "Refused discounts",
    "note": "A rate together with an amount, a discount larger than the line (in pounds and in euros) and a negative one are each rejected."
+  },
+  {
+   "from": 380,
+   "to": 390,
+   "title": "Country codes that are not letters",
+   "note": "Four texts of two bytes that are not two letters, each put in the issuer, the receiver and the country of origin. All three must be reported.",
+   "watch": "`é` is one letter to a reader but two bytes to `len`, which is why a length check alone let it through."
+  },
+  {
+   "from": 391,
+   "to": 410,
+   "title": "Currency codes that are not letters",
+   "note": "A foreign currency with a bad code must report the currency and nothing else. Lower case and surrounding spaces are still accepted and tidied."
   }
  ],
  "quiz": [

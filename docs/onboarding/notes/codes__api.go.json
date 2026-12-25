@@ -405,175 +405,189 @@
   },
   {
    "from": 460,
-   "to": 466,
+   "to": 462,
+   "title": "errNoList: the one error for no list",
+   "note": "A search answer with no list in it gets this error, so that it is never read as \"no results\". `invoice` and `receipt` have a variable of the same name for the same reason."
+  },
+  {
+   "from": 463,
+   "to": 469,
    "title": "Custom decoding: the array case",
    "note": "Defines how JSON becomes a `Page`. If the first non blank character is `[`, the whole thing is the item list.",
    "go": "When a type has an `UnmarshalJSON` method, `encoding/json` calls it instead of doing its own decoding.",
    "lines": {
-    "463": "Reset, so old content cannot survive."
+    "466": "Reset, so old content cannot survive."
    }
   },
   {
-   "from": 467,
-   "to": 473,
+   "from": 470,
+   "to": 476,
    "title": "The wrapped case's shape",
    "note": "A temporary struct describing `{\"result\": [...], \"metadata\": {...}}`.",
    "go": "`Result *[]T` is a pointer to a list: `nil` when the key is missing, non-nil even when the list is empty."
   },
   {
-   "from": 474,
-   "to": 483,
+   "from": 477,
+   "to": 486,
    "title": "Reject anything else",
    "note": "No `result` key means this is not a search answer, so it is an error.",
    "why": "Otherwise an unexpected answer such as `{\"message\":\"x\"}` would look like \"no results\", and you might register a code that already exists.",
    "lines": {
-    "478": "The test feeds `null` and a message object to prove this."
+    "481": "The test feeds `null` and a message object to prove this."
    }
   },
   {
-   "from": 484,
-   "to": 496,
+   "from": 487,
+   "to": 499,
    "title": "Fixed words for searching",
    "note": "The exact strings ETA uses for request status, request type and sort direction. Use the constants to avoid typos.",
    "lines": {
-    "491": "A request to reuse a code; spelled `Reusage` on the wire."
+    "494": "A request to reuse a code; spelled `Reusage` on the wire."
    }
   },
   {
-   "from": 497,
-   "to": 505,
+   "from": 500,
+   "to": 508,
    "title": "RequestsQuery: text and date filters",
    "note": "**Query parameters** are the `?name=value` filters at the end of an address. These narrow down your own requests. A field you leave empty is not sent."
   },
   {
-   "from": 506,
-   "to": 513,
+   "from": 509,
+   "to": 516,
    "title": "RequestsQuery: state and paging",
    "note": "`Active` is a yes/no filter with a third state, \"do not filter\". `PageNo` and `PageSize` choose the page.",
    "go": "`*bool` can be `nil` (not set), `true` or `false`. A plain `bool` could not say \"not set\"."
   },
   {
-   "from": 514,
-   "to": 520,
+   "from": 517,
+   "to": 523,
    "title": "Taxpayer",
    "note": "Who owns or requests a code: registration number and names."
   },
   {
-   "from": 521,
-   "to": 533,
+   "from": 524,
+   "to": 536,
    "title": "Request: identity of the code",
    "note": "One row of your request list. The tags give ETA's JSON names. The package keeps date fields as plain strings, exactly as ETA wrote them.",
    "go": "`int64` is a 64 bit whole number."
   },
   {
-   "from": 534,
-   "to": 545,
+   "from": 537,
+   "to": 548,
    "title": "Request: dates, state and parties",
    "note": "When it was created, its active window, its status, and the two taxpayers involved. `Categorization` stays raw JSON because the SDK's description of it is ambiguous."
   },
   {
-   "from": 546,
-   "to": 557,
+   "from": 549,
+   "to": 560,
    "title": "SearchMyRequests: build the filter",
    "note": "Lists your code requests. ETA limits this to one call every 5 seconds. Each non-empty field is added to the query under ETA's parameter name.",
    "go": "`query{}` creates an empty value of the small helper type defined at the end of the file."
   },
   {
-   "from": 558,
-   "to": 565,
+   "from": 561,
+   "to": 568,
    "title": "SearchMyRequests: send it",
    "note": "Adds the remaining filters, then fetches a `Page[Request]`.",
    "watch": "The wire names are not the Go names: `OrderDirection` is sent as `OrderDirections`, `PageNo` as `Pn` and `PageSize` as `Ps`.",
-   "go": "`get[Page[Request]](...)` calls a generic function, choosing the type to decode into."
+   "go": "`search[Request](...)` calls a generic function, choosing what each item of the page decodes into."
   },
   {
-   "from": 566,
-   "to": 574,
+   "from": 569,
+   "to": 577,
    "title": "PublishedQuery: what to look for",
    "note": "Filters for searching the published catalog: by the code itself, its parent, its ID, name, description or owner."
   },
   {
-   "from": 575,
-   "to": 583,
+   "from": 578,
+   "to": 586,
    "title": "PublishedQuery: more filters and paging",
    "note": "The parent level, activity window, catalog level and the page wanted."
   },
   {
-   "from": 584,
-   "to": 595,
+   "from": 587,
+   "to": 598,
    "title": "PublishedCode: the code",
    "note": "One search result. `PrimaryLang` in ETA's names is the English text, `SecondaryLang` the Arabic one."
   },
   {
-   "from": 596,
-   "to": 607,
+   "from": 599,
+   "to": 610,
    "title": "PublishedCode: parent and level",
    "note": "Where the code sits in the classification: its parent, catalog type and level, plus a linked code."
   },
   {
-   "from": 608,
-   "to": 614,
+   "from": 611,
+   "to": 617,
    "title": "SearchPublished: choose the catalog",
    "note": "Searches one catalog, EGS or GS1. ETA limits this to one call every 10 seconds. An unknown catalog is refused before any request."
   },
   {
-   "from": 615,
-   "to": 623,
+   "from": 618,
+   "to": 626,
    "title": "SearchPublished: text filters",
    "note": "Adds each filter. `num` sends only numbers above zero."
   },
   {
-   "from": 624,
-   "to": 632,
+   "from": 627,
+   "to": 635,
    "title": "SearchPublished: the rest",
    "note": "Flags, dates and paging, then the request.",
    "lines": {
-    "624": "`OnlyActive=false` is sent when you set it to false; `nil` sends nothing."
+    "627": "`OnlyActive=false` is sent when you set it to false; `nil` sends nothing."
    }
   },
   {
-   "from": 633,
-   "to": 646,
+   "from": 636,
+   "to": 649,
    "title": "CodeDetails: the code itself",
    "note": "The answer for a single code. The names differ from those of the search result (`codeName` here, `codeNamePrimaryLang` there). That difference comes from ETA's SDK, which is why there are two structs."
   },
   {
-   "from": 647,
-   "to": 660,
+   "from": 650,
+   "to": 663,
    "title": "CodeDetails: its parent",
    "note": "Information about the category above the code."
   },
   {
-   "from": 661,
-   "to": 674,
+   "from": 664,
+   "to": 677,
    "title": "Get one code",
    "note": "Fetches one published code. An unknown code is expected to give an `*eta.APIError` of kind `eta.KindNotFound`, but the SDK does not promise that. A successful answer with nothing recognisable in it is turned into an error.",
    "go": "`*d` reads the struct behind the pointer; comparing it with `CodeDetails{}` asks whether every field is still empty.",
    "lines": {
-    "669": "Guards against returning a blank record as if it were real."
+    "672": "Guards against returning a blank record as if it were real."
    }
   },
   {
-   "from": 675,
-   "to": 682,
+   "from": 678,
+   "to": 685,
    "title": "get: fetch and decode",
-   "note": "One helper for all reading calls: send a `GET` with no body and decode into a new value of the requested type.",
+   "note": "Sends a `GET` with no body and decodes into a new value of the requested type. `Get` uses it directly.",
    "go": "`func get[T any]` is a **generic function**. `var out T` creates the zero value of whatever `T` is."
   },
   {
-   "from": 683,
-   "to": 696,
+   "from": 686,
+   "to": 698,
+   "title": "search: an empty body is an error",
+   "note": "The same for a page of results. `c.Do` decodes nothing when the body is empty, so `out` stays `nil` and the call fails with `errNoList`. A real empty list, `[]` or a `result` of `[]`, gives a page with no items.",
+   "why": "An empty page without an error would say the code is not there, and you might register one that already exists.",
+   "go": "`out` is a pointer (`*Page[T]`) and `c.Do` receives its address. It stays `nil` unless there was something to decode."
+  },
+  {
+   "from": 699,
+   "to": 712,
    "title": "query: add only what was set",
    "note": "A tiny wrapper around Go's set of address parameters. `str` skips empty strings and `num` skips zero and negatives, which is what \"zero fields are not sent\" means.",
    "go": "`type query url.Values` makes a new type with the same underlying data, so methods can be added. `url.Values(q)` converts back to use the original methods."
   },
   {
-   "from": 697,
-   "to": 708,
+   "from": 713,
+   "to": 724,
    "title": "query: flags and the final address",
    "note": "`flag` sends a yes/no only when set. `on` appends the encoded parameters after a `?`.",
    "lines": {
-    "707": "`Encode` escapes the values and sorts by name, so the address is predictable."
+    "723": "`Encode` escapes the values and sorts by name, so the address is predictable."
    }
   }
  ],

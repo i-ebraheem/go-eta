@@ -125,6 +125,24 @@
    "lines": {
     "375": "The fake's fields are read under its lock."
    }
+  },
+  {
+   "from": 390,
+   "to": 419,
+   "title": "Refusals come with the error",
+   "note": "The fake is down. For invoices and receipts alike, `Submit` must still return its own refusals: the repeated document and the unreadable body."
+  },
+  {
+   "from": 420,
+   "to": 440,
+   "title": "Two rows, one internal ID: setup",
+   "note": "Two different documents share an internal ID, issuer and issue time."
+  },
+  {
+   "from": 441,
+   "to": 455,
+   "title": "The answer is lost",
+   "note": "The first row is sent and its answer dropped; the second is refused at once. Later passes find the first and leave the second invalid. Only one document ever reaches the fake."
   }
  ],
  "quiz": [

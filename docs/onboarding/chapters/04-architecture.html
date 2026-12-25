@@ -91,13 +91,13 @@ const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', St
 /* name: [x, y, line, job, go-eta imports, outside imports, files with line counts, chapter] */
 const P = {
   'etatest': [296, 30, 'tools', 'A fake ETA server for tests. It checks signatures and receipt uuids.', ['eta', 'cades'], ['software.sslmate.com/src/go-pkcs12'], [['cert.go', 45], ['fake.go', 363], ['receipts.go', 192]], 'testing'],
-  'invoice': [96, 92, 'invoice', 'Build, sign and submit e-invoices, and adapt them to the queue.', ['eta', 'cades', 'internal/taxcalc', 'queue', 'signer'], [], [['api.go', 314], ['build.go', 499], ['document.go', 171], ['sign.go', 82], ['transport.go', 329]], 'invoice-journey'],
-  'receipt': [262, 92, 'receipt', 'Build, identify and submit e-receipts, and adapt them to the queue.', ['eta', 'internal/taxcalc', 'queue'], [], [['api.go', 294], ['build.go', 572], ['document.go', 229], ['transport.go', 229], ['uuid.go', 49]], 'receipts'],
+  'invoice': [96, 92, 'invoice', 'Build, sign and submit e-invoices, and adapt them to the queue.', ['eta', 'cades', 'internal/taxcalc', 'queue', 'signer'], [], [['api.go', 314], ['build.go', 505], ['document.go', 171], ['sign.go', 82], ['transport.go', 331]], 'invoice-journey'],
+  'receipt': [262, 92, 'receipt', 'Build, identify and submit e-receipts, and adapt them to the queue.', ['eta', 'internal/taxcalc', 'queue'], [], [['api.go', 294], ['build.go', 577], ['document.go', 229], ['transport.go', 231], ['uuid.go', 49]], 'receipts'],
   'cades': [48, 184, 'invoice', 'Build and verify the CAdES-BES signature.', ['signer'], [], [['cades.go', 349]], 'signing'],
-  'queue': [168, 184, 'queue', 'Send stored rows and follow their status, surviving lost answers.', ['eta'], [], [['queue.go', 246], ['runner.go', 893]], 'queue'],
+  'queue': [168, 184, 'queue', 'Send stored rows and follow their status, surviving lost answers.', ['eta'], [], [['queue.go', 251], ['runner.go', 949]], 'queue'],
   'internal/taxcalc': [294, 184, 'receipt', 'The tax arithmetic of one line, shared by invoices and receipts.', ['eta'], [], [['taxcalc.go', 183]], 'invoice-journey'],
   'signer': [48, 262, 'invoice', 'The private key: a .pfx file, or a token through the Windows certificate store.', [], ['software.sslmate.com/src/go-pkcs12', 'golang.org/x/sys (Windows only)'], [['pkcs12.go', 36], ['select.go', 35], ['signer.go', 224], ['token.go', 131], ['winstore_other.go', 14], ['winstore_windows.go', 288]], 'signing'],
-  'codes': [44, 340, 'ref', 'Register, reuse and search EGS and GS1 item codes.', ['eta'], [], [['api.go', 708], ['codes.go', 116]], 'eta-world'],
+  'codes': [44, 340, 'ref', 'Register, reuse and search EGS and GS1 item codes.', ['eta'], [], [['api.go', 724], ['codes.go', 116]], 'eta-world'],
   'doctypes': [132, 340, 'ref', 'ETA\'s document types, their JSON schemas and time limits.', ['eta'], [], [['doctypes.go', 180]], 'eta-world'],
   'taxrules': [226, 340, 'ref', 'Dated VAT codings the application picks by class of supply.', ['eta'], [], [['taxrules.go', 224]], 'eta-world'],
   'messages': [316, 340, 'ref', 'Arabic and English text for error codes and signature codes.', ['eta'], [], [['messages.go', 142], ['signature.go', 92]], 'eta-world'],

@@ -123,6 +123,12 @@
    "title": "Run in parallel and report",
    "note": "Each quantity and tax choice is a subtest run at the same time as the others. Afterwards the counts are added: 1031 x 10 x 2 x 4 = 82,480 values. The log says how often floating point disagreed.",
    "go": "`t.Run` creates a subtest and `t.Parallel()` lets it run alongside its siblings. Each writes to its own slot of `results`, so they do not collide."
+  },
+  {
+   "from": 365,
+   "to": 382,
+   "title": "Currency codes that are not letters",
+   "note": "With or without an exchange rate, a bad code must report the currency and nothing else. A code in lower case with spaces is tidied to `USD`."
   }
  ],
  "quiz": [
