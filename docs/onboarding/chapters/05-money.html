@@ -1,0 +1,262 @@
+<!-- {"id":"money","title":"Money that never lies","minutes":15,"line":"core"} -->
+<section class="chapter" id="ch-money" data-line="core">
+<h1>Money that never lies</h1>
+<p class="lede">The most common number type in programming cannot hold ten piasters exactly. A tax document has to add up, so go-eta uses its own type, <code>Amount</code>.</p>
+
+<h2>Why not float64?</h2>
+<p>A <code>float64</code> stores a number as a sum of halves, quarters, eighths and so on. Some simple decimals, 0.1 among them, have no finite form that way, just as one third has none in decimal. The machine keeps the nearest value it can. The error is tiny, but it shows up in comparisons and it piles up over many lines.</p>
+<pre class="code" tabindex="0"><code>0.1 + 0.2        is 0.30000000000000004 in float64
+0.1 + 0.2 == 0.3 is false</code></pre>
+
+<h2>The idea: count tiny units</h2>
+<p>ETA works with 5 decimals. So <code>Amount</code> counts hundred-thousandths of a unit in a whole number (<code>int64</code>, a 64-bit integer). 45.5 is stored as 4550000. Whole numbers add exactly. This is called <b>fixed point</b>: the decimal point never moves.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/amount.go?L=23">amount.go, line 23</a></figcaption><pre class="code" data-src="amount.go" data-from="23" data-to="23" tabindex="0"><code>type Amount struct{ v int64 }</code></pre></figure>
+<figure class="snip"><figcaption><a class="src" href="#/read/amount.go?L=26">amount.go, lines 26 to 27</a></figcaption><pre class="code" data-src="amount.go" data-from="26" data-to="27" tabindex="0"><code>	amountPlaces = 5
+	amountScale  = 100000</code></pre></figure>
+<figure class="diagram">
+<label class="field">Type a number and see how it is stored
+<input type="text" data-in="store" value="45.5" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+<div class="digits" aria-live="polite"></div>
+<figcaption>Grey cells are the five fixed decimals. The range is about plus or minus 92 trillion, the limit of an int64.</figcaption>
+</figure>
+
+<h2>Playground: float64 against Amount</h2>
+<p>This runs a line by line copy of <a class="src" href="#/read/amount.go?L=23">amount.go</a> written for the browser. It was compared with the Go code on 30,000 random operations.</p>
+<div class="panel play">
+<div class="row" role="group" aria-label="Examples">
+<button type="button" class="btn ghost small" data-ex="0.1|add|0.2">0.1 + 0.2</button>
+<button type="button" class="btn ghost small" data-ex="1.000005|parse|0">a sixth decimal</button>
+<button type="button" class="btn ghost small" data-ex="10|div|3">10 / 3</button>
+<button type="button" class="btn ghost small" data-ex="5|div|0">divide by zero</button>
+<button type="button" class="btn ghost small" data-ex="92233720368547|add|1">overflow</button>
+<button type="button" class="btn ghost small" data-ex="429.975|percent|14">14% VAT</button>
+</div>
+<div class="inputs">
+<label class="field">a <input type="text" data-in="a" value="0.1" autocomplete="off" spellcheck="false"></label>
+<label class="field">operation <select data-in="op">
+<option value="add">a + b</option><option value="sub">a - b</option><option value="mul">a × b</option><option value="div">a / b</option><option value="percent">b percent of a</option><option value="parse">only read a</option></select></label>
+<label class="field">b <input type="text" data-in="b" value="0.2" autocomplete="off" spellcheck="false"></label>
+</div>
+<div class="results" aria-live="polite">
+<div><h4>float64</h4><p class="out" data-o="float"></p></div>
+<div><h4>eta.Amount</h4><p class="out" data-o="amount"></p><p class="note" data-o="why"></p></div>
+</div>
+<p class="row tight"><button type="button" class="btn small" data-do="more">Then add 1 to the Amount result</button> <span class="out" data-o="after" aria-live="polite"></span></p>
+</div>
+
+<h2>Three rules to remember</h2>
+<h3>1. Rounding is half away from zero</h3>
+<p>Exactly halfway goes to the bigger size, whatever the sign: 0.000005 becomes 0.00001 and -0.000005 becomes -0.00001. Not "banker's rounding". In a multiplication the whole product is kept in 128 bits first, then rounded once.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/amount.go?L=187">amount.go, lines 187 to 212</a></figcaption><pre class="code" data-src="amount.go" data-from="187" data-to="212" tabindex="0"><code>// mulDiv returns a.v*m/d with a 128-bit intermediate.
+func mulDiv(a Amount, m, d int64, ok bool) Amount {
+	if !ok || !a.Valid() || d == 0 {
+		return invalid()
+	}
+	neg := (a.v &lt; 0) != (m &lt; 0) != (d &lt; 0)
+	ud := abs(d)
+	hi, lo := bits.Mul64(abs(a.v), abs(m))
+	if hi &gt;= ud {
+		return invalid()
+	}
+	q, r := bits.Div64(hi, lo, ud)
+	if q &gt; math.MaxInt64 {
+		return invalid()
+	}
+	if r &gt;= ud-r {
+		q++
+	}
+	if q &gt; math.MaxInt64 {
+		return invalid()
+	}
+	if neg {
+		return Amount{-int64(q)}
+	}
+	return Amount{int64(q)}
+}</code></pre></figure>
+<h3>2. Invalid is sticky</h3>
+<p>An overflow or a division by zero does not stop the program and does not wrap around to a nonsense number. It gives an <b>invalid</b> Amount, and everything computed from it is invalid too. You check once, at the end, with <code>Valid()</code>. The builders refuse it, and so does writing it to JSON.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/amount.go?L=162">amount.go, lines 162 to 172</a></figcaption><pre class="code" data-src="amount.go" data-from="162" data-to="172" tabindex="0"><code>func (a Amount) Add(b Amount) Amount {
+	if !a.Valid() || !b.Valid() {
+		return invalid()
+	}
+	s := a.v + b.v
+	if (b.v &gt; 0 &amp;&amp; s &lt; a.v) || (b.v &lt; 0 &amp;&amp; s &gt; a.v) {
+		return invalid()
+	}
+	return Amount{s} // a sum of exactly MinInt64 is the invalid value
+}
+</code></pre></figure>
+<div class="callout warn"><p><b>The trap.</b> <code>Cmp</code>, <code>Sign</code> and <code>IsZero</code> still answer for an invalid value: it sorts below every number. Check <code>Valid()</code> first (<a class="src" href="#/read/amount.go?L=143">amount.go:143</a>).</p></div>
+<h3>3. Get in from text, not from float</h3>
+<p>Use <a class="src" href="#/read/amount.go?L=43">ParseAmount</a> on strings. If your books already hold floats, convert once at the edge with <a class="src" href="#/read/amount.go?L=118">AmountFromFloat</a>, then stay in <code>Amount</code>. <a class="src" href="#/read/amount.go?L=107">MustAmount</a> is for constants you typed yourself: it crashes on bad text.</p>
+<p>In JSON an Amount is a plain number without trailing zeros. That matters more than it looks, as <a href="#/learn/canonical">the next chapter</a> shows.</p>
+</section>
+<style>
+#ch-money a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-money figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-money figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-money figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-money .diagram svg{width:100%;overflow:visible}
+#ch-money .diagram svg text{fill:var(--ink)}
+#ch-money .diagram svg .dim{fill:var(--ink-2)}
+#ch-money .diagram svg .mono{font-family:var(--font-mono)}
+#ch-money .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-money .row.tight{margin:0}
+#ch-money .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-money .note{font-size:.9rem;color:var(--ink-2)}
+#ch-money .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-money details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-money summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-money details[open]>summary{margin-bottom:10px}
+
+#ch-money .digits{display:flex;flex-wrap:wrap;gap:2px;align-items:flex-end;min-height:44px}
+#ch-money .digits b{font:700 1.05rem var(--font-mono);border:2px solid var(--line);border-radius:5px;min-width:1.35em;text-align:center;padding:3px 0;background:var(--surface)}
+#ch-money .digits b.f{background:var(--surface-2);border-color:var(--rule)}
+#ch-money .digits i{font:800 1.4rem var(--font-mono);font-style:normal;padding:0 2px}
+#ch-money .digits p{margin:0 0 0 8px;font-size:.9rem;width:100%}
+#ch-money .inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 12px}
+#ch-money .inputs input{font-family:var(--font-mono)}
+#ch-money .results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;margin-bottom:12px}
+#ch-money .results>div{border:2px solid var(--rule);border-radius:var(--r);padding:10px 14px;min-width:0}
+#ch-money .results>div:last-child{border-color:var(--line)}
+#ch-money .results h4{margin:0 0 6px}
+#ch-money .results .out{font-size:1.2rem;margin:0}
+#ch-money .results .note{margin:6px 0 0}
+</style>
+<script>
+(()=>{
+const ID = 'money';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+/* BEGIN PORT amount */
+/* Exact port of amount.go. An amount is a BigInt count of 1/100000 units; INVALID is math.MinInt64. */
+const MAX = 9223372036854775807n, MIN = -9223372036854775808n, INVALID = MIN, SCALE = 100000n;
+const abs = v => v < 0n ? -v : v;
+const valid = a => a !== INVALID;
+const allDigits = s => /^[0-9]+$/.test(s);
+function parseAmount(s) {
+  const bad = () => ({ err: true, v: 0n });
+  if (new TextEncoder().encode(s).length > 100) return bad();
+  let rest = s, neg = false, exp = 0;
+  if (rest !== '' && (rest[0] === '-' || rest[0] === '+')) { neg = rest[0] === '-'; rest = rest.slice(1); }
+  const i = rest.search(/[eE]/);
+  if (i >= 0) {
+    const t = rest.slice(i + 1);
+    if (!/^[+-]?[0-9]+$/.test(t)) return bad();
+    const e = Number(t);
+    if (e > 100 || e < -100) return bad();
+    exp = e; rest = rest.slice(0, i);
+  }
+  const dot = rest.indexOf('.');
+  const intPart = dot < 0 ? rest : rest.slice(0, dot), frac = dot < 0 ? '' : rest.slice(dot + 1);
+  if (!allDigits(intPart) || (dot >= 0 && !allDigits(frac))) return bad();
+  let n = BigInt(intPart + frac);
+  const shift = exp - frac.length + 5;
+  if (shift >= 0) n *= 10n ** BigInt(shift);
+  else {
+    const d = 10n ** BigInt(-shift), r = n % d;
+    n /= d;
+    if (r * 2n >= d) n += 1n;
+  }
+  if (n > MAX) return bad();
+  return { err: false, v: neg ? -n : n };
+}
+const neg = a => valid(a) ? -a : a;
+function add(a, b) {
+  if (!valid(a) || !valid(b)) return INVALID;
+  const s = a + b;
+  return (s > MAX || s < MIN) ? INVALID : s;
+}
+const sub = (a, b) => add(a, neg(b));
+function mulDiv(a, m, d, ok) {
+  if (!ok || !valid(a) || d === 0n) return INVALID;
+  const negative = ((a < 0n) !== (m < 0n)) !== (d < 0n);
+  const ud = abs(d), p = abs(a) * abs(m);
+  if ((p >> 64n) >= ud) return INVALID;
+  let q = p / ud; const r = p % ud;
+  if (q > MAX) return INVALID;
+  if (r >= ud - r) q += 1n;
+  if (q > MAX) return INVALID;
+  return negative ? -q : q;
+}
+const mul = (a, b) => mulDiv(a, b, SCALE, valid(b));
+const div = (a, b) => mulDiv(a, SCALE, b, valid(b));
+const percent = (a, rate) => mulDiv(a, rate, 100n * SCALE, valid(rate));
+function round(a, places) {
+  if (!valid(a) || places >= 5) return a;
+  let step = 1n;
+  for (let i = 0; i < 5 - Math.max(places, 0); i++) step *= 10n;
+  return mulDiv(mulDiv(a, 1n, step, true), step, 1n, true);
+}
+const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function str(a) {
+  if (!valid(a)) return 'invalid';
+  const u = abs(a);
+  let s = String(u / SCALE);
+  const f = u % SCALE;
+  if (f !== 0n) s += '.' + String(f).padStart(5, '0').replace(/0+$/, '');
+  return a < 0n ? '-' + s : s;
+}
+/* END PORT amount */
+function init() {
+  const inp = n => $(`[data-in=${n}]`), out = n => $(`[data-o=${n}]`);
+  let last = INVALID;
+  const store = () => {
+    const box = $('.digits'), p = parseAmount(inp('store').value);
+    if (p.err) { box.innerHTML = '<p>ParseAmount refuses this text.</p>'; return; }
+    const u = String(abs(p.v)).padStart(6, '0'), cut = u.length - 5;
+    box.innerHTML = (p.v < 0n ? '<i>-</i>' : '') + [...u.slice(0, cut)].map(d => `<b>${d}</b>`).join('') + '<i>.</i>' +
+      [...u.slice(cut)].map(d => `<b class="f">${d}</b>`).join('') + `<p>stored as the int64 <code>${p.v}</code>, printed as <code>${str(p.v)}</code></p>`;
+  };
+  const calc = () => {
+    const op = inp('op').value, ta = inp('a').value, tb = inp('b').value;
+    out('after').textContent = '';
+    const fa = Number(ta), fb = Number(tb);
+    const f = { add: fa + fb, sub: fa - fb, mul: fa * fb, div: fa / fb, percent: fa * fb / 100, parse: fa }[op];
+    out('float').textContent = Number.isNaN(fa) || (op !== 'parse' && Number.isNaN(fb)) ? 'not a number' : String(f);
+    const a = parseAmount(ta), b = parseAmount(tb);
+    inp('b').disabled = op === 'parse';
+    if (a.err || (op !== 'parse' && b.err)) {
+      last = null;
+      out('amount').textContent = 'error';
+      out('why').textContent = `ParseAmount refuses ${a.err ? 'a' : 'b'}: invalid amount.`;
+      $('[data-do=more]').disabled = true;
+      return;
+    }
+    last = { add: () => add(a.v, b.v), sub: () => sub(a.v, b.v), mul: () => mul(a.v, b.v), div: () => div(a.v, b.v), percent: () => percent(a.v, b.v), parse: () => a.v }[op]();
+    out('amount').textContent = str(last);
+    out('why').textContent = !valid(last) ? (op === 'div' && b.v === 0n ? 'Division by zero: invalid, not a crash.' : 'The result does not fit in an int64: invalid, never wrapped.')
+      : `stored as ${last}`;
+    $('[data-do=more]').disabled = false;
+  };
+  on(inp('store'), 'input', store);
+  ['a', 'b', 'op'].forEach(n => on(inp(n), 'input', calc));
+  $$('[data-ex]').forEach(x => on(x, 'click', () => { const [a, op, b] = x.dataset.ex.split('|'); inp('a').value = a; inp('op').value = op; inp('b').value = b; calc(); }));
+  on($('[data-do=more]'), 'click', () => {
+    if (last === null) return;
+    last = add(last, 100000n);
+    out('after').textContent = `${str(last)}${valid(last) ? '' : ' (still invalid: it is sticky)'}`;
+  });
+  store();
+  calc();
+}
+})();
+</script>

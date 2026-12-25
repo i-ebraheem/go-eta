@@ -1,0 +1,23 @@
+{
+ "path": "codes/reuse_test.go",
+ "title": "Testing the reuse request",
+ "summary": "One test for `RequestReuse`: the exact body it sends, the ways a refusal can come back, and the inputs that must never leave your machine. It uses its own fake ETA server.",
+ "before": [
+  "`RequestReuse` asks ETA to let you use a code another taxpayer registered."
+ ],
+ "segments": [
+  {"from": 1, "to": 14, "title": "Setup", "note": "An external test package with the standard testing and fake server tools."},
+  {"from": 15, "to": 34, "title": "A fake server and two items",
+   "note": "The server hands out a token, remembers method, path and body, counts calls and replies with whatever is in `answer` at that moment. The items are one EGS code (type left empty) and one GS1 code. `defer srv.Close()` shuts the server down when the test ends.",
+   "go": "The handler is a **closure**: it reads and changes the variables `method`, `sent`, `answer` of the surrounding function."},
+  {"from": 35, "to": 45, "title": "What is sent",
+   "note": "A `PUT` to `.../requests/codeusages`. The body shows the lower case key `codetype`, the default `EGS`, and an empty comment still present."},
+  {"from": 46, "to": 59, "title": "Refusals",
+   "note": "Three shapes of a refusal in a 200 answer (wrapped, flat, itemised). Each must produce an `ItemsError` with ETA's code. After the last one, index 1 must be matched to the second item's code.",
+   "go": "`for _, answer = range ...` uses `=` to assign to the existing variable the server reads."},
+  {"from": 60, "to": 70, "title": "Invalid input stays home",
+   "note": "No items, an empty item and an unknown code type must all be `eta.FieldErrors`, with zero calls made to the server."}
+ ],
+ "quiz": [],
+ "try": "`go test ./codes -run TestRequestReuse -v`"
+}

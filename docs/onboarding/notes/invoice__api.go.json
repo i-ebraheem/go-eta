@@ -1,0 +1,341 @@
+{
+ "path": "invoice/api.go",
+ "title": "The invoice API, call by call",
+ "summary": "One Go function for each thing you can ask ETA (the Egyptian Tax Authority) about invoices: send a batch, read a status, cancel, reject, search, download. It sits between your program (or the queue, through `transport.go`) and `eta.Client`, which handles login tokens, pacing and HTTP.",
+ "before": [
+  "An API (application programming interface) here means ETA's web addresses that your program calls over HTTP.",
+  "Every call goes through `eta.Client` from the root package, so no function here deals with passwords or tokens.",
+  "A UUID is the ID ETA gives a document; an internal ID is the number your own system gives it.",
+  "Nothing here has been run against the real ETA, only against fakes and SDK samples."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 14,
+   "title": "Package and imports",
+   "note": "This file is part of package `invoice`. Almost everything it imports is Go's standard library: HTTP constants, JSON, URL escaping, time. The one import from this module is the root package `eta`, which provides the client and the shared error types.",
+   "go": "A **package** is a folder of Go files that share one namespace. Names that start with a capital letter (like `Submit`) are **exported**, visible to other packages. Lowercase names are private to the folder."
+  },
+  {
+   "from": 15,
+   "to": 26,
+   "title": "How big a batch may be",
+   "note": "A **batch** is several documents sent in one request. The library limits it to 100 documents and 4 MiB (4,194,304 bytes) for the whole request. `envelopeStart` and `envelopeEnd` are the text that wraps the documents: the **envelope**.",
+   "why": "The comment explains that the SDK (ETA's developer documentation and samples) gives no numbers. ETA only reports the limit after you break it, so the library stays small on purpose.",
+   "watch": "These are the library's own limits, not ETA's published ones.",
+   "go": "`const` declares a value fixed at compile time. `4 << 20` shifts 4 left by 20 bits, which is 4 times 1,048,576. Text between backquotes is a raw string: quotes inside need no escaping.",
+   "lines": {
+    "21": "More than this and `Submit` refuses before touching the network.",
+    "22": "Counts every byte of the request, envelope and commas included.",
+    "25": "The final request is `{\"documents\":[` + doc + `,` + doc + `]}`."
+   }
+  },
+  {
+   "from": 27,
+   "to": 35,
+   "title": "Submit: what goes in",
+   "note": "`Submit` receives each document as ready-made JSON bytes, signature included. An empty batch and too many documents are refused at once.",
+   "go": "`[][]byte` is a slice of byte slices: a list of documents. A function can return two values, here the result and an `error`; `nil` means \"nothing\".",
+   "lines": {
+    "29": "`ctx` (a context) lets the caller cancel the call or give it a deadline."
+   }
+  },
+  {
+   "from": 36,
+   "to": 42,
+   "title": "Submit: will it fit?",
+   "note": "The size of the request is computed up front: envelope, plus one comma between each pair of documents, plus the documents themselves. Too large is refused before anything is sent.",
+   "go": "`_` throws away a value you do not need, here the loop index.",
+   "why": "Checking locally means a batch outside these limits costs no network call.",
+   "lines": {
+    "36": "`len(docs) - 1` is the number of commas."
+   }
+  },
+  {
+   "from": 43,
+   "to": 55,
+   "title": "Glue the documents together",
+   "note": "The request is built by **concatenation**, that is, by placing the bytes one after another. Each document is only checked to be valid JSON, never decoded and written again.",
+   "why": "A signature is computed over the document's content. Writing the JSON again could change characters (for example turn `<` into an escape code), so what you send would no longer be what you signed and stored.",
+   "watch": "Without the `json.Valid` check, a broken element such as `{}],\"x\":[` could change the structure of the whole request.",
+   "go": "`make([]byte, 0, size)` creates an empty slice with room for `size` bytes, so `append` does not need to grow it. `append(req, d...)` appends every byte of `d`.",
+   "lines": {
+    "47": "Valid means well formed; it does not check that the fields make sense.",
+    "51": "A comma before every document except the first."
+   }
+  },
+  {
+   "from": 56,
+   "to": 64,
+   "title": "Send and read the answer",
+   "note": "The bytes go to ETA with an HTTP `POST`, and the answer is decoded into a `SubmissionResult`. If ETA named the submission `submissionId` and not `submissionUUID`, the value is copied over, so callers only ever read `SubmissionUUID`.",
+   "watch": "A successful call does not mean every document was accepted. You must read both `AcceptedDocuments` and `RejectedDocuments`.",
+   "go": "`&out` means \"the address of `out`\": `c.Do` gets a pointer so it can fill the variable in.",
+   "lines": {
+    "57": "A non-nil error means the request failed as a whole.",
+    "61": "One name for callers, whichever one the server used."
+   }
+  },
+  {
+   "from": 65,
+   "to": 70,
+   "title": "The submission ID",
+   "note": "The answer names the submission. There are two fields because the comment says some servers use `submissionId` where the SDK documents `submissionUUID`.",
+   "go": "A `struct` groups named fields. The text in backquotes after a field is a **tag**: it tells the JSON decoder which key fills it."
+  },
+  {
+   "from": 71,
+   "to": 81,
+   "title": "Accepted and rejected",
+   "note": "The answer splits your batch in two. Accepted documents come with ETA's `uuid`, a `longId` and your `internalId`. Rejected ones come with your `internalId` and a nested error.",
+   "watch": "The internal ID is the only thing the rejected list uses to point back at your document, so two documents in one batch should not share it.",
+   "go": "`[]struct { ... }` is a list of an unnamed struct type written in place."
+  },
+  {
+   "from": 82,
+   "to": 92,
+   "title": "Details of one document: identity",
+   "note": "`DocumentDetails` holds only the fields this library uses, out of what ETA returns. These identify the document and give its status, the reason for it, and when it was issued and received.",
+   "lines": {
+    "89": "Text exactly as ETA sends it. `transport.go` turns it into a queue status."
+   }
+  },
+  {
+   "from": 93,
+   "to": 98,
+   "title": "Details of one document: request dates",
+   "note": "Six dates tell the story of a **cancellation** (the issuer withdraws the document) or a **rejection** (the receiver refuses it): when it was requested, until when it may still be declined (delayed date), and whether it was declined.",
+   "go": "`*string` is a **pointer** to a string. It can be `nil`, which means ETA sent no value, and that differs from an empty text.",
+   "lines": {
+    "93": "When the issuer asked to cancel.",
+    "95": "When the cancellation takes effect if nobody declines it.",
+    "96": "When the other side said no."
+   }
+  },
+  {
+   "from": 99,
+   "to": 108,
+   "title": "Details of one document: validation",
+   "note": "After accepting a document, ETA **validates** it in several steps. `validationResults` lists each step with its own status and, when it failed, an error object. `publicUrl` is a link ETA provides for the document."
+  },
+  {
+   "from": 109,
+   "to": 120,
+   "title": "Errors: find the failed steps",
+   "note": "`Errors` turns the validation steps into a flat list of problems your program can show. No results means an empty list. A step is only used when its status is `Invalid` (in any letter case) and it carries an error.",
+   "go": "`func (d *DocumentDetails) Errors()` is a **method**: a function attached to a type, called as `det.Errors()`. `var out []eta.FieldError` declares a nil slice, which you can append to straight away.",
+   "lines": {
+    "118": "`continue` skips to the next step."
+   }
+  },
+  {
+   "from": 121,
+   "to": 129,
+   "title": "Errors: one entry per problem",
+   "note": "ETA's error object can contain more error objects inside it. `fieldErrors` (in `transport.go`) digs out the innermost ones, and each message gets the step's name in front so you know which check failed."
+  },
+  {
+   "from": 130,
+   "to": 141,
+   "title": "GetDetails",
+   "note": "Asks ETA for one document's current status and validation results. The UUID is escaped before it is put in the address, so a strange character cannot change which address you call. An answer without a status is treated as an error.",
+   "why": "If an unexpected answer were accepted, an empty status would look like real information about the document.",
+   "lines": {
+    "134": "`url.PathEscape` makes the text safe inside a web address.",
+    "137": "Decoding `{}` succeeds, so this check is what catches it."
+   }
+  },
+  {
+   "from": 142,
+   "to": 155,
+   "title": "A submission as ETA sees it",
+   "note": "A **submission** is one batch you sent. This struct holds its overall status (the comment lists the values) and a short line for each document in it."
+  },
+  {
+   "from": 156,
+   "to": 168,
+   "title": "GetSubmission",
+   "note": "Fetches one page of a submission's documents. `pageNo` and `pageSize` choose the page. If the answer has no document list at all, you get `errNoList`.",
+   "lines": {
+    "160": "`%s` inserts text, `%d` a whole number.",
+    "164": "`nil` means the key was absent or null. An empty list `[]` passes."
+   }
+  },
+  {
+   "from": 169,
+   "to": 171,
+   "title": "The missing list error",
+   "note": "One shared error used whenever an answer should have held a list and did not.",
+   "why": "\"I did not understand the answer\" and \"there is nothing\" must stay different. Treating the first as the second could lead a program to think a document never arrived.",
+   "go": "`var errNoList = errors.New(...)` at package level creates one shared error value that several functions return. Its lowercase name keeps it private."
+  },
+  {
+   "from": 172,
+   "to": 182,
+   "title": "Cancel and Reject",
+   "note": "Two public names for one operation. `Cancel` is for documents you issued. `Reject` is for documents you received; the comment says the issuing flow does not use it.",
+   "lines": {
+    "175": "The second argument of `setState` is the word ETA expects."
+   }
+  },
+  {
+   "from": 183,
+   "to": 192,
+   "title": "setState: change a document's state",
+   "note": "Refuses a blank reason, builds a small JSON body with `status` and `reason`, and sends it with `PUT`. No answer body is read (`nil` as the last argument).",
+   "watch": "A successful `Cancel` is a **request**, not the end. The other side may still decline it, and the document only counts as cancelled once that is final.",
+   "go": "`map[string]string` is a lookup table from text to text; here it is a quick way to write a JSON object.",
+   "lines": {
+    "184": "`TrimSpace` makes a reason of only spaces count as empty.",
+    "191": "Note the word `state` twice in the address; that is how it is written."
+   }
+  },
+  {
+   "from": 193,
+   "to": 206,
+   "title": "Summary: one row of a list",
+   "note": "What `Recent` and `Search` return for each document: IDs, type, status, issue time, parties and total.",
+   "go": "`any` is a type that accepts any value. It is used for `Total`, so whatever JSON value ETA sends there is kept without a decoding error."
+  },
+  {
+   "from": 207,
+   "to": 213,
+   "title": "Recent documents",
+   "note": "Lists documents from the last 30 days, a page at a time. The comment says ETA has deprecated this (advises against it) in favour of search, and that it is kept for looking around when something is wrong."
+  },
+  {
+   "from": 214,
+   "to": 221,
+   "title": "Recent: ask and check",
+   "note": "The page numbers go into the address. A missing `result` list is an error, so a strange answer is not read as \"no documents\".",
+   "lines": {
+    "214": "The page numbers are written straight into the address."
+   }
+  },
+  {
+   "from": 222,
+   "to": 232,
+   "title": "Declining the other side's request",
+   "note": "If the issuer asks to cancel, the receiver can say no with `DeclineCancellation`. If the receiver rejects, the issuer can say no with `DeclineRejection`. Neither sends a body.",
+   "watch": "The address says `cancelation` with one L. It looks like a typo, but it is ETA's spelling, so do not \"fix\" it."
+  },
+  {
+   "from": 233,
+   "to": 242,
+   "title": "Raw: the document as ETA holds it",
+   "note": "Returns the stored document without decoding it into Go fields, including what ETA added. An empty answer is an error, not an empty document.",
+   "go": "`json.RawMessage` is a byte slice that the JSON decoder fills with the original JSON text, untouched."
+  },
+  {
+   "from": 243,
+   "to": 251,
+   "title": "PDF: the printout",
+   "note": "Downloads the PDF version. It uses `DoRaw`, because a PDF is not JSON and must not be decoded. The last argument tells the server which file types are welcome.",
+   "lines": {
+    "246": "The answer is the file's bytes, ready to write to disk."
+   }
+  },
+  {
+   "from": 252,
+   "to": 255,
+   "title": "The end marker",
+   "note": "Search results come in pages. ETA hands back a **continuation token**, a bookmark you send to get the next page. On the last page it is this special text.",
+   "lines": {
+    "254": "This exact spelling, including the lowercase `of`."
+   }
+  },
+  {
+   "from": 256,
+   "to": 266,
+   "title": "What you can search by",
+   "note": "`SearchQuery` lists the filters: date ranges, IDs, status, type, direction and paging.",
+   "watch": "The comment states that ETA requires a pair of dates at most 30 days apart. `Search` does not check this for you.",
+   "lines": {
+    "259": "Two fields of the same type can share one line.",
+    "265": "Empty for the first page, then whatever the previous page returned."
+   }
+  },
+  {
+   "from": 267,
+   "to": 274,
+   "title": "One page of results",
+   "note": "The documents on this page, plus the token for the next one."
+  },
+  {
+   "from": 275,
+   "to": 283,
+   "title": "Search: text filters",
+   "note": "`Search` builds the query string (the part of the address after `?`). A tiny local function adds a filter only when it has a value, so empty fields are not sent.",
+   "go": "`set := func(...) { ... }` is a **closure**: a function written inside another function that can use its variables, here `v`.",
+   "lines": {
+    "280": "For text filters."
+   }
+  },
+  {
+   "from": 284,
+   "to": 289,
+   "title": "Search: date filters",
+   "note": "A second helper does the same for times: it skips unset ones, converts to UTC (universal time) and formats without a zone.",
+   "lines": {
+    "285": "For dates: skips the zero time, converts to UTC and formats without a zone.",
+    "287": "Go describes date formats by writing the reference moment `2006-01-02T15:04:05`."
+   }
+  },
+  {
+   "from": 290,
+   "to": 302,
+   "title": "Search: fill in the filters",
+   "note": "Each field of the query is added under the name ETA uses. Page size is only sent when you chose one.",
+   "lines": {
+    "301": "`strconv.Itoa` turns a number into text."
+   }
+  },
+  {
+   "from": 303,
+   "to": 314,
+   "title": "Search: wait your turn, then ask",
+   "note": "`WaitSearch` pauses until enough time has passed since the previous search (the client's `SearchInterval`). Then the request is sent, and a page without a `result` list is reported as an error.",
+   "why": "Searches are spaced apart from each other, and by a separate timer, so that other calls are not slowed down by it.",
+   "lines": {
+    "303": "Returns early with an error if your context ends while waiting.",
+    "307": "`v.Encode()` escapes and joins the filters."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why does `Submit` join the document bytes itself and not use `json.Marshal` on the whole request?",
+   "options": [
+    "Because `json.Marshal` cannot handle lists",
+    "Because re-encoding could change bytes inside signed documents, so what is sent would differ from what was signed and stored",
+    "Because ETA does not accept JSON",
+    "Because concatenation checks the signature along the way"
+   ],
+   "answer": 1,
+   "why": "The documents must travel byte for byte. The loop only checks that each one is valid JSON."
+  },
+  {
+   "q": "`GetSubmission` receives `{}` from the server. What does it return?",
+   "options": [
+    "An empty `Submission` with no error",
+    "`nil` for both values",
+    "It retries until a list appears",
+    "An error saying the answer holds no result list"
+   ],
+   "answer": 3,
+   "why": "A nil `DocumentSummary` returns `errNoList`, so a strange answer is never read as \"no documents\"."
+  },
+  {
+   "q": "`Cancel` returned `nil`. What do you know?",
+   "options": [
+    "ETA took the cancellation request; the document is not necessarily cancelled yet",
+    "The document is cancelled for good",
+    "The receiver agreed to the cancellation",
+    "The document was deleted"
+   ],
+   "answer": 0,
+   "why": "A cancellation can still be declined. `Transport.Status` in `transport.go` is what judges when it is final."
+  }
+ ],
+ "try": "Watch these calls work against the fake ETA server: `go test ./invoice -run TestAPIAgainstFakeServer -v`. Then open `invoice/api_test.go` and match each call to a function here."
+}

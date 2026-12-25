@@ -1,0 +1,15 @@
+{
+"path": "go.mod",
+"title": "The project's identity card",
+"summary": "Every Go project (a **module**) has this file. It gives the module its name, says which Go version it needs and lists the outside code it depends on.",
+"before": [],
+"segments": [
+ {"from": 1, "to": 4, "title": "Name and Go version",
+  "note": "The module path `github.com/i-ebraheem/go-eta` is both its name and where it can be fetched from. Every import of its packages starts with it. It needs Go 1.26 or newer."},
+ {"from": 5, "to": 10, "title": "Dependencies",
+  "note": "Two **direct** dependencies: `golang.org/x/sys` (access to operating system functions) and `go-pkcs12` (reads `.pfx` files that hold a certificate and its private key). `golang.org/x/crypto` is marked `// indirect`: your code does not import it itself, it is needed by something that is.\n\nThe `v` numbers are **semantic versions**, so everyone builds with the same releases.",
+  "why": "Few dependencies mean less code to trust in a program that handles signing keys."}
+],
+"quiz": [],
+"try": "Ask Go why the indirect one is there: `go mod why -m golang.org/x/crypto`"
+}

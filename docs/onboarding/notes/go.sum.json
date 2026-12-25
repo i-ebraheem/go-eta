@@ -1,0 +1,12 @@
+{
+"path": "go.sum",
+"title": "Fingerprints of what you download",
+"summary": "Records a cryptographic **checksum** (fingerprint) of each dependency, so that Go can refuse a download whose content differs from what was recorded. Go maintains it; you do not edit it by hand.",
+"before": [],
+"segments": [
+ {"from": 1, "to": 6, "title": "Two lines per dependency",
+  "note": "For each of the three modules there is one fingerprint of the whole module and one, marked `/go.mod`, of just its `go.mod` file. `h1:` names the hashing method, and the rest is the hash in base64 (bytes written as letters and digits).\n\nCommit this file together with `go.mod`."}
+],
+"quiz": [],
+"try": "Check the downloaded copies on your machine against these fingerprints: `go mod verify`"
+}

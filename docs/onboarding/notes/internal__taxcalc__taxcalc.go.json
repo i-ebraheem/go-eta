@@ -1,0 +1,220 @@
+{
+ "path": "internal/taxcalc/taxcalc.go",
+ "title": "The tax calculator for one line",
+ "summary": "An invoice or a receipt is a list of lines, one per thing sold. This file takes one line and works out each tax on it and the line total. Both the `invoice` and `receipt` packages call it, so the arithmetic lives in one place.",
+ "before": [
+  "ETA is the Egyptian Tax Authority, and it names each kind of tax with a code from `T1` to `T20`.",
+  "`eta.Amount` is this module's exact decimal number with 5 places; a calculation that overflows gives an **invalid** amount that stays invalid.",
+  "`T1` is VAT, `T2` and `T3` are table taxes (a percentage and a fixed amount), `T4` is withholding tax, and `T5` to `T20` are fees and duties."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 12,
+   "title": "Package and imports",
+   "note": "**Compound** bases means one tax is charged on top of another: the amount you take a percentage of (the **base**) already contains other taxes. That is the whole difficulty this file solves, and why the order of the steps below matters.",
+   "go": "`package taxcalc` names the group of files. Because it lives under a folder called `internal/`, Go only lets code inside this module import it. Applications using the library cannot depend on it, so it can change freely. `import` lists the other packages used here."
+  },
+  {
+   "from": 13,
+   "to": 25,
+   "title": "Problem codes",
+   "note": "Short fixed names for everything that can be wrong with a line's taxes. An application can match on the code and show its own translated message. `invoice` and `receipt` reuse these same strings.",
+   "go": "`const ( ... )` declares a group of constants. A name starting with a capital letter, such as `CodeRequired`, is **exported**: other packages may use it."
+  },
+  {
+   "from": 26,
+   "to": 28,
+   "title": "The 0.01 tolerance",
+   "note": "A **booked** value is the number your accounting system already recorded. It may differ from the computed one by rounding, so a gap of up to one piastre (0.01 EGP) is accepted without complaint.",
+   "go": "`var tolerance` starts with a small letter, so only this package sees it. `eta.MustAmount` parses text into an `Amount` and **panics** (crashes) on bad input, which is fine for a constant you typed yourself."
+  },
+  {
+   "from": 29,
+   "to": 38,
+   "title": "One tax on a line",
+   "note": "What the caller says about one tax. `Type` is the `T` code, `SubType` a finer code such as `V009`, and `Rate` a percentage. Which of `Rate` or `Fixed` is used depends on the type.",
+   "why": "`Booked` is a pointer so that \"no booked value\" (`nil`) is different from \"booked as zero\". With a plain number you could not tell them apart.",
+   "go": "A `struct` groups named fields. `*eta.Amount` is a **pointer**: the address of an amount, or `nil` for nothing. `Type, SubType string` declares two fields of the same type on one line."
+  },
+  {
+   "from": 39,
+   "to": 50,
+   "title": "The line's inputs",
+   "note": "`Net` is the price of the line after the commercial discounts. `ValueDifference` adjusts the base that taxes are charged on. `ItemsDiscount` is a discount applied after tax is worked out.",
+   "watch": "`T2IncludesT3` is a real disagreement in ETA's material. The invoice sample adds the fixed table tax `T3` into the base of `T2`; the receipt calculation page does not. So the invoice package turns it on and receipts leave it off.\n\n`Foreign` means the document is not in EGP, and then booked values are refused."
+  },
+  {
+   "from": 51,
+   "to": 57,
+   "title": "The answer",
+   "note": "One amount per input tax, in the same order, plus the taxable fees (`T5` to `T12`) and the line total.",
+   "go": "`[]eta.Amount` is a **slice**, Go's growable list."
+  },
+  {
+   "from": 58,
+   "to": 70,
+   "title": "Reading the tax code",
+   "note": "Turns `\"T7\"` into `7`, and anything it does not accept into `0`, so later code can compare numbers instead of text.",
+   "watch": "Why not leave it all to `strconv.Atoi`? It accepts a sign, so `\"T+5\"` would read as 5. That is why the first character after `T` must be a digit from 1 to 9, which also refuses `T05`.",
+   "go": "`t[0]` is the first **byte** of a string, and `t[1:]` is everything from the second byte on. `'T'` in single quotes is one character. `strconv.Atoi` returns two values, the number and an error.",
+   "lines": {
+    "64": "Parse the digits after the T.",
+    "61": "Too short, no leading T, or not starting with a digit from 1 to 9."
+   }
+  },
+  {
+   "from": 71,
+   "to": 73,
+   "title": "Booked: what it takes",
+   "note": "Takes the booked value (or nothing), the computed one, whether the document is foreign, and a way to report problems.",
+   "go": "`report func(code, msg string)` is a function passed in as a parameter: `Booked` does not need to know where problems are collected."
+  },
+  {
+   "from": 74,
+   "to": 86,
+   "title": "Booked value or computed value",
+   "note": "If you gave no booked value, the computed one is used. If you gave one that is usable, it wins. If it is unusable (on a foreign document, out of range, negative) the problem is reported and the computed value is used instead.",
+   "go": "A `switch` with no value after it runs the first `case` whose condition is true.",
+   "lines": {
+    "75": "Nothing booked: nothing to check.",
+    "80": "`!booked.Valid()` means the number overflowed."
+   }
+  },
+  {
+   "from": 87,
+   "to": 92,
+   "title": "Check the gap",
+   "note": "Subtract computed from booked. If the gap is more than 0.01 either way, report `booked_mismatch`. The booked value is **still returned**: the problem is reported, not silently corrected.\n\nExample: computed `14`, booked `14.01` passes quietly. Booked `14.02` returns `14.02` and reports `booked 14.02 differs from the computed 14`.",
+   "go": "`if d := ...; condition` declares `d` for the `if` only. `*booked` reads the value the pointer points at. `d.Cmp(x)` returns -1, 0 or 1."
+  },
+  {
+   "from": 93,
+   "to": 97,
+   "title": "Compute starts",
+   "note": "`path` says which line this is, such as `lines[0]`, so a problem can name the exact field, for example `lines[0].taxes[1].rate`.",
+   "go": "`make([]eta.Amount, n)` creates a slice of `n` zeros. `field := func(...) string {...}` is a **closure**: a small unnamed function that can read variables around it, here `path`. `fmt.Sprintf` builds text, with `%s` for a string and `%d` for a number."
+  },
+  {
+   "from": 98,
+   "to": 107,
+   "title": "Adding up a range of taxes",
+   "note": "`nums` holds the number of each tax. `sum(lo, hi)` adds the amounts already computed for taxes numbered `lo` to `hi`. So `sum(5, 12)` is all the taxable fees and `sum(2, 2)` is just `T2`. A tax not computed yet still counts as zero, which is why order matters later.",
+   "go": "`(s eta.Amount)` names the return value: it starts at zero and a bare `return s` gives it back. `for i, n := range nums` walks a slice with index and value."
+  },
+  {
+   "from": 108,
+   "to": 119,
+   "title": "Check the tax types",
+   "note": "Each tax needs a type, it must be `T1` to `T20`, and a line may carry each type only once. Problems are reported and the loop carries on, so you see every mistake at once.",
+   "go": "`map[string]bool` is a lookup table from text to true or false. Reading a missing key gives `false`, so `seen[t.Type]` works on the first visit."
+  },
+  {
+   "from": 120,
+   "to": 130,
+   "title": "Subtype and rate",
+   "note": "A subtype is required. The rate must be a real number between 0 and 999.",
+   "lines": {
+    "124": "Overflow is tested first: comparing an invalid amount would mislead.",
+    "128": "`AmountFromInt(999)` is the number 999 as an `Amount`."
+   }
+  },
+  {
+   "from": 131,
+   "to": 137,
+   "title": "The fixed amount",
+   "note": "`Fixed` must be zero or more, and `T1`, `T2` and `T4` must not have one at all, because they are computed from their rate. Accepting both would leave you guessing which one was used.",
+   "go": "`slices.Contains` checks whether a list holds a value. `[]int{1, 2, 4}` is a list written in place."
+  },
+  {
+   "from": 138,
+   "to": 144,
+   "title": "One way to store a tax amount",
+   "note": "Every amount goes through this helper. It applies the booked value rule, stores the result, and refuses a negative tax. Errors land on `...taxes[i].amount`.",
+   "go": "The inner `func(code, msg string) {...}` adapts the three argument `report` to the two argument one that `Booked` wants, filling in the field name."
+  },
+  {
+   "from": 145,
+   "to": 153,
+   "title": "Declared amounts go first",
+   "note": "`T3` and `T5` to `T20` are not computed: you declare the amount. They must be settled before the percentage taxes, because some of them are part of those bases. If `Fixed` is empty, a booked value counts as the declaration.",
+   "go": "`continue` skips to the next item of the loop.",
+   "lines": {
+    "147": "Leaves out 1, 2, 4 and invalid types (0).",
+    "151": "On a foreign document the booked value is not used as a declaration."
+   }
+  },
+  {
+   "from": 154,
+   "to": 161,
+   "title": "Rules for declared taxes",
+   "note": "`T3` is a fixed amount, so a rate on it is a mistake. A fee given only as a rate is refused as `unsupported`: ETA states no formula for it, so the library will not invent one.",
+   "lines": {
+    "160": "Store the amount, subject to the booked value rule."
+   }
+  },
+  {
+   "from": 162,
+   "to": 163,
+   "title": "The base",
+   "note": "Fees are the sum of `T5` to `T12`. The **base** for the table and value added taxes is net plus those fees plus the value difference.\n\nExample: net `100`, fee `T12` = `20`, value difference `-10` gives a base of `110`. `T13` to `T20` are not in it."
+  },
+  {
+   "from": 164,
+   "to": 170,
+   "title": "Apply a rate to a base",
+   "note": "`of(n, b)` finds the tax numbered `n` on this line, if any, and sets it to `rate` percent of `b`.",
+   "go": "`b.Percent(rate)` returns that percentage, rounded once to 5 decimals. `for i := range l.Taxes` gives only the index."
+  },
+  {
+   "from": 171,
+   "to": 177,
+   "title": "T2, then T1, then T4",
+   "note": "The order is the point. Using net `100`, value difference `-10`, items discount `4`, `T1` 10%, `T2` 10%, `T3` `50`, `T4` 5%, `T12` `20`, and a base of `110`:\n\n`T2` = 10% of `110` = `11` (receipts). With `T2IncludesT3` it is 10% of `160` = `16` (invoices).\n\n`T1` = 10% of (`110` + `T3` 50 + `T2`) = `17.1` for receipts, `17.6` for invoices.\n\n`T4` = 5% of (`100` - `4`) = `4.8`.",
+   "why": "`T1` is charged on top of the table taxes, so `T2` has to exist before `T1` can be computed. `T4` ignores all of that and looks only at net less the items discount."
+  },
+  {
+   "from": 178,
+   "to": 183,
+   "title": "The line total",
+   "note": "Total = net + `T1`, `T2`, `T3` + taxable fees + `T13` to `T20` - `T4` - items discount. The value difference changes the taxes but is not added itself.\n\nWith the numbers above for a receipt, plus `T13` = `7`: 100 + (17.1 + 11 + 50) + 20 + 7 - 4.8 - 4 = **196.3**. For an invoice it is **201.8**. `T4` is subtracted because it is tax withheld from what is paid.",
+   "watch": "A negative total is reported, but the result is still returned. The caller must look at the reported problems, not only the numbers."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "A receipt line has net 100, a 10% T2 and a 14% T1, and nothing else. What is T1?",
+   "options": [
+    "14",
+    "15.4",
+    "24",
+    "1.4"
+   ],
+   "answer": 1,
+   "why": "T2 is 10 first. T1 is then 14% of 100 + 10 = 110, which is 15.4."
+  },
+  {
+   "q": "You declare no booked value for T1 but put 14 in its `Fixed` field. What happens?",
+   "options": [
+    "14 replaces the computed amount",
+    "It is added to the computed amount",
+    "It is silently ignored",
+    "A `not_allowed` problem is reported, because T1 comes from its rate"
+   ],
+   "answer": 3,
+   "why": "Lines 134 to 136 report a fixed amount on T1, T2 or T4."
+  },
+  {
+   "q": "Why are T3 and the fees handled in their own loop before T1 and T2?",
+   "options": [
+    "The percentage taxes need their amounts as part of the base",
+    "Go requires smaller numbers to be computed last",
+    "Fees are never checked against booked values",
+    "Otherwise the list of amounts would be in the wrong order"
+   ],
+   "answer": 0,
+   "why": "`sum` only sees amounts already stored, so anything in a base must be computed first."
+  }
+ ],
+ "try": "Work out `T1`, `T2`, `T4` and the total for the line in `TestBasesAndRefusals` on paper, then run `go test ./internal/taxcalc -run TestBasesAndRefusals -v` and compare with the expected values written in the test."
+}

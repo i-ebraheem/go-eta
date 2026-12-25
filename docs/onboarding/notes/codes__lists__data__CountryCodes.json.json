@@ -1,0 +1,16 @@
+{
+ "path": "codes/lists/data/CountryCodes.json",
+ "title": "Country codes",
+ "summary": "A JSON array of 251 objects with `code` (two letters), `Desc_en` and `Desc_ar`. Addresses on documents use these codes, `EG` for Egypt.",
+ "before": [],
+ "segments": [
+  {"from": 1, "to": 6, "title": "The shape of one entry",
+   "note": "The first entry: code `AD`, Andorra, with its Arabic name. Every entry has all three values, and the list runs in alphabetical order of code."},
+  {"from": 7, "to": 1251, "title": "The rest of the world",
+   "note": "One object per country or territory. The entry for Egypt is `EG` with Arabic name `مصر`. One entry, Kosovo (`KS`), lists its Arabic name before its English one, which makes no difference because JSON keys have no order."},
+  {"from": 1252, "to": 1257, "title": "The last entry",
+   "note": "`ZW`, Zimbabwe, and the closing bracket of the array."}
+ ],
+ "quiz": [],
+ "try": "`grep -n -A2 '\"EG\"' codes/lists/data/CountryCodes.json`"
+}

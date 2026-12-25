@@ -1,0 +1,67 @@
+{
+ "path": "internal/taxcalc/taxcalc_test.go",
+ "title": "Proving the tax arithmetic",
+ "summary": "Three tests for the line tax calculator. One replays the official invoice sample shipped in `testdata/`, the other checks the order of the bases and the refusals with small round numbers, and the third which tax codes are accepted.",
+ "before": [
+  "A **test** is a function named `TestXxx` in a file ending in `_test.go`; `go test` runs it.",
+  "This matches a sample file from ETA's material, which is not the same as being accepted by the real ETA."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 11,
+   "title": "Imports",
+   "note": "The test is in the same package as the code, so it can use unexported names. `encoding/json` reads the sample file.",
+   "go": "`testing` is Go's built-in test package."
+  },
+  {
+   "from": 12,
+   "to": 30,
+   "title": "Load the official sample",
+   "note": "Reads `testdata/one-doc.json` and picks out only the fields the tax calculator cares about. **JSON** is a text format of names and values. The sample must have exactly 2 lines.",
+   "go": "`t *testing.T` is the test's handle. `t.Fatal` fails and stops. `var doc struct {...}` declares an unnamed struct just for this decoding; `json.Unmarshal` fills the fields whose names match, ignoring letter case, and skips everything else."
+  },
+  {
+   "from": 31,
+   "to": 52,
+   "title": "Replay each line",
+   "note": "For each sample line the test builds a `Line` with `T2IncludesT3` on (the invoice rule). Taxes other than `T1`, `T2` and `T4` get their amount copied into `Fixed`, because those are declared. Then each computed amount, rounded to 2 places, must equal the sample's.\n\nThe line total is allowed to differ by 0.01: the sample adds taxes already rounded to 2 places, while this code keeps 5.",
+   "go": "`t.Errorf` records a failure but lets the test continue, so you see all wrong lines. `append` adds to a slice."
+  },
+  {
+   "from": 53,
+   "to": 72,
+   "title": "Bases, with round numbers",
+   "note": "Net 100, value difference -10, items discount 4, `T1` and `T2` at 10%, `T3` 50, `T4` 5%, `T12` fee 20, `T13` fee 7.\n\nReceipt rule: base = 100 + 20 - 10 = 110. `T2` = 11. `T1` = 10% of (110 + 50 + 11) = 17.1. `T4` = 5% of 96 = 4.8. Total = 196.3.\n\nInvoice rule (lines 69 to 72): `T2` = 10% of 160 = 16, so `T1` = 10% of 176 = 17.6.",
+   "go": "`a := eta.MustAmount` stores a function in a variable to keep the table short. `slices.Equal` compares two lists item by item; amounts can be compared with `==`."
+  },
+  {
+   "from": 73,
+   "to": 87,
+   "title": "Every refusal at once",
+   "note": "One deliberately broken line: a rate on `T3`, a fee with only a rate, a fixed amount on `T1`, `T1` twice, a type `T21`, and a missing subtype. The test collects field to code pairs and checks each one. This also shows that one call reports all the problems, not only the first.",
+   "go": "The last argument is a function written in place. `_` throws away the message, which this test does not check. `for k, v := range map[...]` walks a map in no fixed order."
+  },
+  {
+   "from": 88,
+   "to": 100,
+   "title": "Which tax codes are read",
+   "note": "A list of well formed codes that must be accepted, then a list that must not: a sign, a leading zero, spaces, a number above 20, a lower case `t`, a decimal point and more.",
+   "go": "`number` is unexported, and this test can call it because it is in the same package."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why does the sample test accept a total that is 0.01 away from the sample's?",
+   "options": [
+    "ETA ignores totals",
+    "The calculator rounds to 2 places and the sample to 5",
+    "The sample adds taxes already rounded to 2 places, while the calculator keeps 5",
+    "Floating point numbers are inexact"
+   ],
+   "answer": 2,
+   "why": "The comment on line 46 says so: rounding each tax first and then adding can move the sum by a piastre."
+  }
+ ],
+ "try": "Run `go test ./internal/taxcalc -v` and see all three tests pass."
+}

@@ -1,0 +1,175 @@
+<!-- {"id":"invoice-journey","title":"An invoice's journey","minutes":20,"line":"invoice"} -->
+<section class="chapter" id="ch-invoice-journey" data-line="invoice">
+<h1>An invoice's journey</h1>
+<p class="lede">Follow one sale of steel sheets from plain facts to a status at ETA. Every value on this page came out of the Go code.</p>
+
+<h2>Six stations</h2>
+<p>Choose a station. The panel shows what the data looks like when the train is there.</p>
+<figure class="diagram">
+<div class="route" role="group" aria-label="Stations of the invoice">
+<button type="button" data-i="0">Input</button><button type="button" data-i="1">Build</button><button type="button" data-i="2">Sign</button><button type="button" data-i="3">Stored row</button><button type="button" data-i="4">Submit</button><button type="button" data-i="5">Status</button>
+</div>
+<div class="stop" aria-live="polite"></div>
+<div class="row tight"><button type="button" class="btn ghost small" data-go="-1">Back</button><button type="button" class="btn small" data-go="1">Next station</button></div>
+</figure>
+
+<h2>The tax sum, worked through</h2>
+<p>One line: 10 units at 45.50, a 10% discount, and three taxes. T1 is <button type="button" class="term" data-term="vat">VAT</button> at 14%. T2 is a table tax at 5%. T4 is withholding tax at 1%: the buyer holds it back, so it comes <em>off</em>. The rates are only for this example, not advice about which apply to steel.</p>
+<p>The trick is that the taxes are <b>compound</b>: the table tax is part of what VAT is charged on.</p>
+<table class="plain">
+<tr><th>Step</th><th>Working</th><th>Result</th></tr>
+<tr><td>Sales total</td><td>10 × 45.5</td><td class="out">455</td></tr>
+<tr><td>Discount</td><td>10% of 455</td><td class="out">45.5</td></tr>
+<tr><td>Net</td><td>455 − 45.5</td><td class="out">409.5</td></tr>
+<tr><td>T2 (table tax)</td><td>5% of 409.5</td><td class="out">20.475</td></tr>
+<tr><td>T1 (VAT)</td><td>14% of (409.5 + 20.475 = 429.975)</td><td class="out">60.1965</td></tr>
+<tr><td>T4 (withholding)</td><td>1% of 409.5</td><td class="out">4.095</td></tr>
+<tr><td><b>Line total</b></td><td>409.5 + 20.475 + 60.1965 − 4.095</td><td class="out"><b>486.0765</b></td></tr>
+</table>
+<figure class="diagram">
+<svg viewBox="0 0 340 214" role="img" aria-label="Waterfall from net 409.5 to line total 486.0765: plus 20.475 table tax, plus 60.1965 VAT, minus 4.095 withholding"></svg>
+<figcaption>Bars start at zero. Blue adds, red takes away. Choose or hover a bar to read its base.</figcaption>
+<p class="note" data-o="bar" aria-live="polite"></p>
+</figure>
+<p>The order of work in the code is exactly this: declared amounts (T3 and the fees T5 to T20) first, then T2, then T1, then T4.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/internal/taxcalc/taxcalc.go?L=162">internal/taxcalc/taxcalc.go, lines 162 to 176</a></figcaption><pre class="code" data-src="internal/taxcalc/taxcalc.go" data-from="162" data-to="176" tabindex="0"><code>	res.Fees = sum(5, 12)
+	base := l.Net.Add(res.Fees).Add(l.ValueDifference)
+	of := func(n int, b eta.Amount) {
+		for i := range l.Taxes {
+			if nums[i] == n {
+				amount(i, b.Percent(l.Taxes[i].Rate))
+			}
+		}
+	}
+	t2Base := base
+	if l.T2IncludesT3 {
+		t2Base = t2Base.Add(sum(3, 3))
+	}
+	of(2, t2Base)
+	of(1, base.Add(sum(3, 3)).Add(sum(2, 2)))</code></pre></figure>
+<div class="callout"><p><b>Small print that bites.</b> T5 to T12 count as "taxable fees" and join the base; T13 to T20 are added to the total but not to the base. For invoices T3 is in the T2 base (<a class="src" href="#/read/invoice/build.go?L=420">invoice/build.go:420</a>); receipts leave it out. If your books already rounded a figure, pass it as a booked value: it wins, as long as it is within 0.01 of the computed one (<a class="src" href="#/read/internal/taxcalc/taxcalc.go?L=73">internal/taxcalc/taxcalc.go:73</a>).</p></div>
+
+<h2>Where the functions are</h2>
+<table class="plain">
+<tr><th>Station</th><th>Code</th></tr>
+<tr><td>Input</td><td><a class="src" href="#/read/invoice/build.go?L=31">invoice/build.go:31</a></td></tr>
+<tr><td>Build</td><td><a class="src" href="#/read/invoice/build.go?L=250">invoice/build.go:250</a> and <a class="src" href="#/read/internal/taxcalc/taxcalc.go?L=95">internal/taxcalc/taxcalc.go:95</a></td></tr>
+<tr><td>Sign</td><td><a class="src" href="#/read/invoice/sign.go?L=43">invoice/sign.go:43</a></td></tr>
+<tr><td>Stored row</td><td><a class="src" href="#/read/queue/queue.go?L=98">queue/queue.go:98</a></td></tr>
+<tr><td>Submit</td><td><a class="src" href="#/read/invoice/api.go?L=29">invoice/api.go:29</a>, <a class="src" href="#/read/invoice/transport.go?L=55">invoice/transport.go:55</a></td></tr>
+<tr><td>Status</td><td><a class="src" href="#/read/invoice/transport.go?L=181">invoice/transport.go:181</a></td></tr>
+</table>
+<p>In an application the queue usually does the middle for you: you insert a row without a body and give the runner a <code>Prepare</code> function that builds and signs it. See <a href="#/learn/queue">the queue</a>. Next on this line: <a href="#/learn/signing">what the signature is</a>.</p>
+</section>
+<style>
+#ch-invoice-journey a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-invoice-journey figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-invoice-journey figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-invoice-journey figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-invoice-journey .diagram svg{width:100%;overflow:visible}
+#ch-invoice-journey .diagram svg text{fill:var(--ink)}
+#ch-invoice-journey .diagram svg .dim{fill:var(--ink-2)}
+#ch-invoice-journey .diagram svg .mono{font-family:var(--font-mono)}
+#ch-invoice-journey .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-invoice-journey .row.tight{margin:0}
+#ch-invoice-journey .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-invoice-journey .note{font-size:.9rem;color:var(--ink-2)}
+#ch-invoice-journey .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-invoice-journey details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-invoice-journey summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-invoice-journey details[open]>summary{margin-bottom:10px}
+
+#ch-invoice-journey .route{display:flex;flex-wrap:wrap;margin:0 0 14px;row-gap:8px}
+#ch-invoice-journey .route button{flex:1 1 90px;background:none;border:0;border-top:8px solid var(--line);position:relative;padding:18px 2px 4px;cursor:pointer;font-weight:700;font-size:.85rem;min-height:52px;min-width:0}
+#ch-invoice-journey .route button::before{content:"";position:absolute;top:-15px;left:calc(50% - 11px);width:22px;height:22px;border-radius:50%;background:var(--surface);border:5px solid var(--line);box-sizing:border-box}
+#ch-invoice-journey .route button[aria-pressed=true]{font-weight:850}
+#ch-invoice-journey .route button[aria-pressed=true]::before{background:var(--ink)}
+#ch-invoice-journey .route{padding-top:8px}
+#ch-invoice-journey .stop h3{margin-top:6px}
+#ch-invoice-journey .stop pre{max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px}
+#ch-invoice-journey .diagram svg{max-width:520px}
+#ch-invoice-journey svg text{font-size:11.5px}
+#ch-invoice-journey svg g[tabindex]{cursor:pointer}
+#ch-invoice-journey svg g:focus-visible rect.hit{stroke:var(--focus);stroke-width:3}
+#ch-invoice-journey svg g:focus{outline:none}
+#ch-invoice-journey svg .hit{fill:transparent}
+#ch-invoice-journey td.out{white-space:nowrap}
+</style>
+<script>
+(()=>{
+const ID = 'invoice-journey';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+const D = {"body": "{\"issuer\":{\"address\":{\"branchID\":\"0\",\"country\":\"EG\",\"governate\":\"Cairo\",\"regionCity\":\"Nasr City\",\"street\":\"Street\",\"buildingNumber\":\"1\"},\"type\":\"B\",\"id\":\"113317713\",\"name\":\"Issuer Co\"},\"receiver\":{\"address\":{\"country\":\"EG\",\"governate\":\"Cairo\",\"regionCity\":\"Nasr City\",\"street\":\"Street\",\"buildingNumber\":\"1\"},\"type\":\"B\",\"id\":\"200300400\",\"name\":\"Receiver Co\"},\"documentType\":\"I\",\"documentTypeVersion\":\"1.0\",\"dateTimeIssued\":\"2026-03-01T10:00:00Z\",\"taxpayerActivityCode\":\"4620\",\"internalID\":\"INV-1\",\"invoiceLines\":[{\"description\":\"Steel sheet\",\"itemType\":\"EGS\",\"itemCode\":\"EG-113317713-SH1\",\"unitType\":\"KGM\",\"quantity\":10,\"salesTotal\":455,\"total\":486.0765,\"valueDifference\":0,\"totalTaxableFees\":0,\"netTotal\":409.5,\"itemsDiscount\":0,\"unitValue\":{\"currencySold\":\"EGP\",\"amountEGP\":45.5},\"discount\":{\"rate\":10,\"amount\":45.5},\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":60.1965,\"subType\":\"V009\",\"rate\":14},{\"taxType\":\"T2\",\"amount\":20.475,\"subType\":\"Tbl01\",\"rate\":5},{\"taxType\":\"T4\",\"amount\":4.095,\"subType\":\"W002\",\"rate\":1}]}],\"totalDiscountAmount\":45.5,\"totalSalesAmount\":455,\"netAmount\":409.5,\"taxTotals\":[{\"taxType\":\"T1\",\"amount\":60.1965},{\"taxType\":\"T2\",\"amount\":20.475},{\"taxType\":\"T4\",\"amount\":4.095}],\"totalAmount\":486.0765,\"extraDiscountAmount\":0,\"totalItemsDiscountAmount\":0}", "canon": "\"ISSUER\"\"ADDRESS\"\"BRANCHID\"\"0\"\"COUNTRY\"\"EG\"\"GOVERNATE\"\"Cairo\"\"REGIONCITY\"\"Nasr City\"\"STREET\"\"Street\"\"BUILDINGNUMBER\"\"1\"\"TYPE\"\"B\"\"ID\"\"113317713\"\"NAME\"\"Issuer Co\"\"RECEIVER\"\"ADDRESS\"\"COUNTRY\"\"EG\"\"GOVERNATE\"\"Cairo\"\"REGIONCITY\"\"Nasr City\"\"STREET\"\"Street\"\"BUILDINGNUMBER\"\"1\"\"TYPE\"\"B\"\"ID\"\"200300400\"\"NAME\"\"Receiver Co\"\"DOCUMENTTYPE\"\"I\"\"DOCUMENTTYPEVERSION\"\"1.0\"\"DATETIMEISSUED\"\"2026-03-01T10:00:00Z\"\"TAXPAYERACTIVITYCODE\"\"4620\"\"INTERNALID\"\"INV-1\"\"INVOICELINES\"\"INVOICELINES\"\"DESCRIPTION\"\"Steel sheet\"\"ITEMTYPE\"\"EGS\"\"ITEMCODE\"\"EG-113317713-SH1\"\"UNITTYPE\"\"KGM\"\"QUANTITY\"\"10\"\"SALESTOTAL\"\"455\"\"TOTAL\"\"486.0765\"\"VALUEDIFFERENCE\"\"0\"\"TOTALTAXABLEFEES\"\"0\"\"NETTOTAL\"\"409.5\"\"ITEMSDISCOUNT\"\"0\"\"UNITVALUE\"\"CURRENCYSOLD\"\"EGP\"\"AMOUNTEGP\"\"45.5\"\"DISCOUNT\"\"RATE\"\"10\"\"AMOUNT\"\"45.5\"\"TAXABLEITEMS\"\"TAXABLEITEMS\"\"TAXTYPE\"\"T1\"\"AMOUNT\"\"60.1965\"\"SUBTYPE\"\"V009\"\"RATE\"\"14\"\"TAXABLEITEMS\"\"TAXTYPE\"\"T2\"\"AMOUNT\"\"20.475\"\"SUBTYPE\"\"Tbl01\"\"RATE\"\"5\"\"TAXABLEITEMS\"\"TAXTYPE\"\"T4\"\"AMOUNT\"\"4.095\"\"SUBTYPE\"\"W002\"\"RATE\"\"1\"\"TOTALDISCOUNTAMOUNT\"\"45.5\"\"TOTALSALESAMOUNT\"\"455\"\"NETAMOUNT\"\"409.5\"\"TAXTOTALS\"\"TAXTOTALS\"\"TAXTYPE\"\"T1\"\"AMOUNT\"\"60.1965\"\"TAXTOTALS\"\"TAXTYPE\"\"T2\"\"AMOUNT\"\"20.475\"\"TAXTOTALS\"\"TAXTYPE\"\"T4\"\"AMOUNT\"\"4.095\"\"TOTALAMOUNT\"\"486.0765\"\"EXTRADISCOUNTAMOUNT\"\"0\"\"TOTALITEMSDISCOUNTAMOUNT\"\"0\"", "hash": "30d1f7b2fd3ba27dd4d99b2711215a55d8c805f527afade1e3d448e519fb5085", "sig": "MIIGHAYJKoZIhvcNAQcCoIIGDTCCBgkCAQMxDTALBglghkgBZQMEAgEwCwYJ"};
+const pre = s => `<pre class="code" tabindex="0"><code>${esc(s)}</code></pre>`;
+const STOPS = () => {
+  const doc = JSON.parse(D.body);
+  return [
+    ['1. Input: what the application knows', 'No computed amounts. Numbers are <code>Amount</code> values made from text.', pre(`invoice.Input{
+  Type: invoice.TypeInvoice, IssuedAt: 2026-03-01 10:00 UTC,
+  ActivityCode: "4620", InternalID: "INV-1",
+  Issuer:   {Type: "B", ID: "113317713", Name: "Issuer Co", ...},
+  Receiver: {Type: "B", ID: "200300400", Name: "Receiver Co", ...},
+  Lines: [{Description: "Steel sheet", ItemType: "EGS",
+    ItemCode: "EG-113317713-SH1", UnitType: "KGM",
+    Quantity: "10", UnitPrice: "45.50", DiscountRate: "10",
+    Taxes: [T1 V009 14%, T2 Tbl01 5%, T4 W002 1%]}]}`)],
+    ['2. Build: checked and computed', 'Every problem is collected and returned together as <code>eta.FieldErrors</code>. If there is none, you get a <code>Document</code> with all totals filled in. Here is its line.', pre(JSON.stringify(doc.invoiceLines[0], null, 1))],
+    ['3. Sign: canonical text, fingerprint, seal', 'The document is written as JSON without signatures, turned into canonical text, hashed, and the text is signed. Then the signature is added and the JSON written again. This result is <code>Signed.Body</code>.', `<p class="note">canonical text (start)</p>${pre(D.canon.slice(0, 230) + '…')}<p class="note">SHA-256 of all of it</p>${pre(D.hash)}<p class="note">signatures[0].value (start; yours will differ, it holds the key and the time)</p>${pre(D.sig + '…')}`],
+    ['4. Stored row: before anything is sent', 'Your table keeps the exact bytes. The <b>internal ID</b> is your own number for the sale. The columns are your choice; the queue needs these facts.', `<table class="plain"><tr><th>Field</th><th>Value</th></tr>${[['ID', '"42" (your key)'], ['Status', 'pending'], ['Body', `${new TextEncoder().encode(D.body).length} bytes before signing, more after`], ['Attempts', '0'], ['NextAttempt', 'zero, meaning now'], ['UUID, LongID, SubmissionUUID', 'empty']].map(r => `<tr><td class="out">${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`],
+    ['5. Submit: glued, not re-encoded', 'The stored bytes are placed inside an envelope by joining strings. <code>POST /api/v1/documentsubmissions</code>. ETA answers with accepted and rejected lists.', pre(`{"documents":[` + D.body.slice(0, 150) + ` … ]}`) + `<p class="note">The fake server's answer looks like this:</p>` + pre(`{"submissionUUID":"SUB00000000000000000000001",
+ "acceptedDocuments":[{"uuid":"FAKEUUID000000000000000001",
+   "longId":"LONGFAKEUUID000000000000000001","internalId":"INV-1"}],
+ "rejectedDocuments":[]}`)],
+    ['6. Status: ask until it is settled', 'The row is now <code>submitted</code>. A later pass calls <code>GET /api/v1.0/documents/{uuid}/details</code>.', `<p><span class="tag">submitted</span> then <span class="tag">valid</span> or <span class="tag">invalid</span> (with the failed checks). A valid invoice may later turn <span class="tag">cancelled</span> or <span class="tag">rejected</span>, and only when that is final.</p>`],
+  ];
+};
+function init() {
+  const stops = STOPS(), tabs = $$('[data-i]'), box = $('.stop');
+  let at = 0;
+  const show = n => {
+    at = (n + stops.length) % stops.length;
+    press(tabs, tabs[at]);
+    const [h, p, x] = stops[at];
+    box.innerHTML = `<h3>${h}</h3><p>${p}</p>${x}`;
+  };
+  tabs.forEach(b => on(b, 'click', () => show(Number(b.dataset.i))));
+  $$('[data-go]').forEach(b => on(b, 'click', () => show(at + Number(b.dataset.go))));
+  show(0);
+
+  /* label, from, to, kind, text */
+  const BARS = [['net', 0, 409.5, 'sum', '409.5', 'Net: sales total 455 less the discount 45.5.'],
+    ['+ T2', 409.5, 429.975, 'add', '+20.475', 'T2: 5% of the net, 409.5.'],
+    ['+ T1', 429.975, 490.1715, 'add', '+60.1965', 'T1: 14% of 429.975, the net plus T2.'],
+    ['− T4', 486.0765, 490.1715, 'sub', '−4.095', 'T4: 1% of the net less item discounts, 409.5. It is subtracted.'],
+    ['total', 0, 486.0765, 'sum', '486.0765', 'Line total.']];
+  const color = { sum: 'var(--ink-2)', add: 'var(--l-core)', sub: 'var(--l-invoice)' };
+  const svg = $('figure svg[viewBox="0 0 340 214"]'), X = v => 46 + v / 500 * 220;
+  svg.innerHTML = [0, 250, 500].map(v => `<path d="M${X(v)} 4V192" stroke="var(--rule)"/><text x="${X(v)}" y="208" text-anchor="middle" class="dim">${v}</text>`).join('') +
+    BARS.map(([l, a, b, k, t, why], i) => {
+      const y = 10 + i * 37, w = Math.max(3, X(b) - X(a));
+      return `<g tabindex="0" role="button" aria-label="${why} ${t}" data-b="${i}"><rect class="hit" x="0" y="${y - 6}" width="340" height="34"/><text x="40" y="${y + 15}" text-anchor="end" class="mono">${l}</text><rect x="${X(a)}" y="${y}" width="${w}" height="22" rx="3" fill="${color[k]}"/><text x="${X(b) + 6}" y="${y + 15}" class="mono">${t}</text></g>`;
+    }).join('');
+  const note = $('[data-o=bar]');
+  $$('svg g[data-b]').forEach(g => ['click', 'focus', 'pointerenter'].forEach(ev => on(g, ev, () => { note.textContent = BARS[g.dataset.b][5]; })));
+}
+})();
+</script>

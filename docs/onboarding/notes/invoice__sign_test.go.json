@@ -1,0 +1,60 @@
+{
+  "path": "invoice/sign_test.go",
+  "title": "Signing with awkward characters",
+  "summary": "Signs a document whose description is full of characters that software likes to mangle (`&`, `<`, quotes, backslash, Arabic) and checks that the stored bytes, the canonical text, the signature and the hash all agree. Then it tries each way signing should fail.",
+  "before": [
+    "**Escaping** means rewriting a character as a code so a format cannot misread it; some JSON writers turn `<` into `\\u003c` by default.",
+    "`testInput()` is defined in `build_test.go`, in the same test package."
+  ],
+  "segments": [
+    {
+      "from": 1,
+      "to": 30,
+      "title": "A test signer",
+      "note": "Uses `etatest.Certificate`, a helper of this module that makes a certificate shaped like an ETA company seal, valid for 24 hours, and wraps it in a signer.",
+      "go": "The package is `invoice_test`, so only the public API is used."
+    },
+    {
+      "from": 31,
+      "to": 44,
+      "title": "A deliberately difficult document",
+      "note": "Builds a normal test invoice and puts the tricky text in the first line's description.",
+      "go": "A string in backquotes is **raw**: backslashes and quotes are taken literally."
+    },
+    {
+      "from": 45,
+      "to": 81,
+      "title": "Sign and check every layer",
+      "note": "Start with a stale signature: after signing, the original document must still hold it (no side effects). The stored JSON must keep the characters as they are, the canonical text must too, the signature taken out of the body must verify against that canonical text, and `invoice.Hash` of the body must equal the returned hash.",
+      "why": "If any layer escaped a character differently, the fingerprint computed by someone else would not match the signature.",
+      "go": "`strings.Cut(s, sep)` splits at the first `sep` and returns before, after and whether it was found; here it is used to pull the signature text out of the JSON."
+    },
+    {
+      "from": 82,
+      "to": 95,
+      "title": "The algorithm option",
+      "note": "Signing again with `cades.WithSHA256WithRSA()` must produce a signature that reports the algorithm number `1.2.840.113549.1.1.11`."
+    },
+    {
+      "from": 96,
+      "to": 110,
+      "title": "Failures and the unsigned version",
+      "note": "Two days later the certificate has expired; two days earlier it is not valid yet; with no signer a 1.0 document fails with `ErrNotConfigured`. Version `0.9` signs without any signer and has no `signatures` field.",
+      "go": "`errors.Is` finds a named error even when wrapped with extra text."
+    }
+  ],
+  "quiz": [
+    {
+      "q": "Why does the test put a stale signature on the document before signing?",
+      "options": [
+        "To check that `Sign` appends to it",
+        "To check that `Sign` neither reuses it nor changes the caller's document",
+        "Because ETA requires two signatures",
+        "To make verification fail"
+      ],
+      "answer": 1,
+      "why": "`Sign` works on a copy and replaces the signatures there."
+    }
+  ],
+  "try": "Run it and watch it pass: `go test ./invoice -run '^TestSign$' -count=1 -v`"
+}

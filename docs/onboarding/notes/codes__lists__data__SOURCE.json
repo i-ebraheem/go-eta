@@ -1,0 +1,17 @@
+{
+ "path": "codes/lists/data/SOURCE",
+ "title": "Where the lists came from",
+ "summary": "The provenance note for the seven JSON files: the download date and, for each file, its SHA-256 fingerprint and web address. A test reads this file and fails if a data file no longer matches.",
+ "before": [
+  "A **SHA-256 hash** is a 64 character fingerprint of a file's bytes."
+ ],
+ "segments": [
+  {"from": 1, "to": 4, "title": "Statement and column names",
+   "note": "The files are stored byte for byte as downloaded from ETA's SDK, on 2026-12-22. Line 4 names the three columns that follow."},
+  {"from": 5, "to": 11, "title": "One row per file",
+   "note": "File name, two spaces, fingerprint, two spaces, address. `TestSourceHashes` in `lists_test.go` searches for exactly the name, two spaces and the fingerprint.",
+   "watch": "If you refresh a list, update its row and the date too, and expect the count test to ask you to look at the changes."}
+ ],
+ "quiz": [],
+ "try": "Verify all seven at once: `cd codes/lists/data && grep json SOURCE | awk '{print $2\"  \"$1}' | sha256sum -c`"
+}

@@ -1,0 +1,50 @@
+{
+ "path": "cmd/eta-init/templates/eta_off.go.tmpl",
+ "title": "The version without ETA",
+ "summary": "The template for `eta_off.go`, the file compiled only when you build with `-tags noeta`. It is half of the seam: it gives the application the same names as the real version, with nothing behind them.",
+ "before": [
+  "A **template** is a file with blanks and conditions that `eta-init` fills in to produce a real file.",
+  "`port.go`, generated next to it, declares `Service`, `Config`, `Deps` and the `disabled` type used here."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 6,
+   "title": "Only compiled with -tags noeta",
+   "note": "Line 1 is a **build constraint**: the compiler includes this file only when the `noeta` tag is given. Its twin `eta_on.go` says `!noeta`, \"not noeta\". So every build takes exactly one of the two.\n\nLine 5 is the template part: `{{.Package}}` is a blank. Text between `{{` and `}}` is an instruction, everything else is copied as it is. The dot means \"the data handed to the template\", and `.Package` is its package name, for example `taxauthority`.",
+   "why": "This is how go-eta stays out of the program. A noeta build compiles only `port.go`, which imports just the standard library, and this file, which imports nothing. The other two files, the ones that import go-eta, are skipped, so nothing asks for it.",
+   "watch": "`go.mod` can still list go-eta, because `go mod tidy` looks at files under all build tags. The promise is about what is compiled into the program.",
+   "go": "`//go:build` must come before `package`, followed by a blank line.",
+   "lines": {
+    "1": "The compiler reads this comment. The template engine copies it unchanged.",
+    "3": "A reminder for whoever edits the generated file: one import here would undo the whole point.",
+    "5": "The only blank in this template."
+   }
+  },
+  {
+   "from": 7,
+   "to": 11,
+   "title": "Same names, no work",
+   "note": "The application calls `New` and reads `Available` without knowing which build it is in. Here `Available` is false, so the interface can hide the ETA settings screen, and `New` returns the `disabled` service whatever it is given.",
+   "go": "`const` is a value fixed at compile time. In `func New(Config, Deps)` the parameters have types but no names, because they are not used.",
+   "lines": {
+    "8": "`eta_on.go` declares the same constant as `true`.",
+    "11": "`nil` error: being switched off is not a failure."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "In a `-tags noeta` build, a customer's settings say `Enabled: true`. What does `New` return?",
+   "options": [
+    "An error saying ETA is unavailable",
+    "The disabled service and no error",
+    "The real service",
+    "Nothing: the program does not compile"
+   ],
+   "answer": 1,
+   "why": "This `New` ignores its arguments and always returns `disabled{}`."
+  }
+ ],
+ "try": "See which files a noeta build picks (run from the repository root): `d=$(mktemp -d) && printf 'module example.com/app\\n\\ngo 1.26.0\\n' > $d/go.mod && go build -o $d/eta-init ./cmd/eta-init && (cd $d && ./eta-init -kind receipt -dir tax >/dev/null && GOWORK=off go list -tags noeta -f '{{.GoFiles}}' ./tax)`"
+}

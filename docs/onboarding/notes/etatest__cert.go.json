@@ -1,0 +1,34 @@
+{
+ "path": "etatest/cert.go",
+ "title": "Throwaway certificates for tests",
+ "summary": "Makes signing certificates on the spot, shaped like the ones ETA taxpayers use. Tests can sign documents without a real key or a USB token. These certificates are worthless outside tests.",
+ "before": [
+  "A **private key** makes signatures; the matching **public key** checks them.",
+  "A **certificate** is a public key plus a description of who owns it, signed by whoever vouches for it."
+ ],
+ "segments": [
+  {"from": 1, "to": 13, "title": "Package and imports",
+   "note": "The folder is named `etatest`: helpers for testing, which your own tests may import too.\n\nAlmost everything is Go's standard cryptography. The one outside library writes **PKCS#12**, the password protected `.pfx` file format for a key and its certificate.",
+   "go": "`pkcs12 \"software.sslmate.com/src/go-pkcs12\"` gives the imported package the local name `pkcs12`. `crypto/rand` is the secure source of randomness."},
+  {"from": 14, "to": 20, "title": "Make a key",
+   "note": "`Certificate` takes a tax registration number (RIN) and how long the certificate should live. It starts by generating an RSA key of 2048 bits. RSA is a widely used signature system.",
+   "go": "The function returns three things: key, certificate and error. `time.Duration` is a length of time such as `time.Hour`."},
+  {"from": 21, "to": 28, "title": "Describe the certificate",
+   "note": "The template says who the certificate is for and what it may do. An **eSeal** is a certificate that signs on behalf of an organisation rather than a person. The registration number goes into an extra field with number 2.5.4.97, the organisation identifier, written as `VATEG-` plus the RIN.",
+   "why": "It imitates the shape of an ETA eSeal. It is a model, not a copy of a real one.",
+   "go": "`pkix.Name{...}` fills a struct by field name. The number `[]int{2, 5, 4, 97}` is an **OID**, a globally agreed identifier for a kind of information.",
+   "lines": {"22": "The current time in nanoseconds serves as a serial number that differs each time.", "25": "Valid from an hour ago, so small clock differences do not matter.", "26": "A negative `validFor` gives an already expired certificate, useful in tests.", "27": "The allowed uses: digital signature and content commitment (the signer stands behind the content)."}},
+  {"from": 29, "to": 35, "title": "Sign it with itself",
+   "note": "The same template is passed as subject and as issuer, and the new key signs it: a **self-signed** certificate that nobody else vouches for. The result is **DER**, the compact binary form of certificates, which is then read back into Go's certificate object.",
+   "go": "`&key.PublicKey` passes the address of the public half.",
+   "lines": {"29": "Arguments: randomness, the certificate, its issuer, the public key inside, the key that signs."}},
+  {"from": 36, "to": 45, "title": "PFX: the same as a file",
+   "note": "Makes a fresh certificate and packs it with its key into the bytes of a `.pfx` file, locked with the password you give. This is for testing the path that loads a signer from a file.",
+   "go": "`Modern` selects the library's current encryption settings; `nil` means no extra certificates in the chain."}
+ ],
+ "quiz": [
+  {"q": "How would a test get an expired certificate from this file?", "options": ["Call `PFX` with an empty password", "Pass a negative `validFor`", "Wait for it to expire", "Change the RIN"], "answer": 1, "why": "`NotAfter` is now plus `validFor`, so a negative value puts it in the past."},
+  {"q": "What does **self-signed** mean here?", "options": ["The certificate has no signature", "ETA signs it", "The certificate is signed with its own key", "It can only sign once"], "answer": 2, "why": "The template is both subject and issuer, and the generated key signs it."}
+ ],
+ "try": "Read the two functions as Go documents them: `go doc ./etatest Certificate && go doc ./etatest PFX`"
+}

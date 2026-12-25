@@ -1,0 +1,45 @@
+{
+ "path": "client_truncated_test.go",
+ "title": "An error answer that stops half way",
+ "summary": "Checks that when ETA's error answer is cut off before its end, the client keeps none of its text, so half a secret cannot end up in an error message.",
+ "before": [
+  "**Redaction** means blanking out secrets in text before showing it. It can only find a secret that is there in full.",
+  "`httptest` runs a small local web server inside the test."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 21,
+   "title": "Setup",
+   "note": "The secret is a made-up string. The test runs twice: once with the cut answer on the login request, once on an ordinary API call."
+  },
+  {
+   "from": 22,
+   "to": 33,
+   "title": "A server that lies about the length",
+   "note": "The server announces 100 bytes more than it sends, in the `Content-Length` header, and its body ends with the first 12 characters of the secret. The client's read then fails, because the answer stops early.",
+   "go": "`t.Run` starts a named **subtest**. `http.HandlerFunc` turns a plain function into a request handler."
+  },
+  {
+   "from": 34,
+   "to": 53,
+   "title": "What must survive and what must not",
+   "note": "The error must still be an `*eta.APIError` with its status, `Retry-After`, correlation ID and the mark that says whether the login failed. Its `Body` must be empty and no part of the secret may appear in the message.",
+   "go": "`errors.As` finds an error of a given type and stores it in `ae`."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why is the whole body dropped and not just redacted?",
+   "options": [
+    "Redaction is too slow",
+    "A cut body can end in part of a secret, which redaction does not recognise",
+    "ETA forbids storing bodies",
+    "The status code is enough for Go"
+   ],
+   "answer": 1,
+   "why": "Redaction looks for the full secret. A fragment would pass through."
+  }
+ ],
+ "try": "Run `go test -run TestCutErrorBodyIsDropped -v .`"
+}

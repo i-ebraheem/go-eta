@@ -1,0 +1,61 @@
+{
+  "path": "signer/pkcs12_test.go",
+  "title": "Does the file signer really sign?",
+  "summary": "Creates throwaway keys and certificates, packs them into PKCS#12 bundles in different styles, loads them back through the public `signer` API and checks that signing, verifying and wrong-password handling work.",
+  "before": [
+    "A **self-signed certificate** is one a key issues for itself; useless for real business, perfect for tests.",
+    "A file ending in `_test.go` is only compiled when you run `go test`."
+  ],
+  "segments": [
+    {
+      "from": 1,
+      "to": 24,
+      "title": "Package and imports",
+      "note": "The package is `signer_test`, not `signer`: the tests use only what an outside program could use.",
+      "go": "A test package with the `_test` suffix may live in the same folder; it must import `signer` like any other user."
+    },
+    {
+      "from": 25,
+      "to": 39,
+      "title": "Make a test certificate",
+      "note": "Given any key, builds a certificate for it that is valid from an hour ago to an hour ahead, with serial number 255. `CreateCertificate` returns **DER** bytes (the standard binary form), which are then parsed back into a certificate value.\n\nThe template is passed twice: once as the certificate and once as its issuer, which is what self-signed means.",
+      "go": "`*testing.T` is the test's handle. `t.Helper()` makes failures point at the caller's line, and `t.Fatal` stops the test."
+    },
+    {
+      "from": 40,
+      "to": 68,
+      "title": "Three bundle styles",
+      "note": "Two keys (RSA and ECDSA) are generated, then a table lists the cases: modern RSA encryption, legacy 3DES RSA, and ECDSA. Each case makes a certificate, encodes a `.pfx` with the password, and also writes it to a temporary file so both ways of loading can be tried.",
+      "go": "A **table-driven test** loops over a list of cases. `t.Run(name, func...)` makes each one a named subtest. `t.TempDir()` gives a folder that is deleted afterwards. `0o600` means only the owner may read and write the file.",
+      "why": "Real certificate files from different sources use old and new encryption, so both must load."
+    },
+    {
+      "from": 69,
+      "to": 89,
+      "title": "Load from bytes and from a path",
+      "note": "For both configurations: open the signer, run `signer.Test`, and check the key type, that the serial reads `FF` (255 in hex), and that the certificate is the one packed. Then sign a digest independently, verify it and close."
+    },
+    {
+      "from": 90,
+      "to": 102,
+      "title": "The unhappy paths",
+      "note": "A wrong password must be recognisable as `pkcs12.ErrIncorrectPassword`, and the message must not contain the attempted password. Garbage bytes must be rejected, and empty settings must give `ErrNotConfigured`.",
+      "why": "Error messages often end up in log files; a secret echoed there is leaked.",
+      "go": "`errors.Is` sees through wrapping, so the library's error is still found inside our `decode PKCS#12:` message."
+    }
+  ],
+  "quiz": [
+    {
+      "q": "Why does the test check that the error text does not contain `wrong`?",
+      "options": [
+        "The word is reserved",
+        "`wrong` was the attempted password, and it must not appear in messages",
+        "To keep messages short",
+        "Because errors must be in Arabic"
+      ],
+      "answer": 1,
+      "why": "It guards against leaking a secret into logs."
+    }
+  ],
+  "try": "Run one of the three cases by name: `go test ./signer -run 'TestLoadPKCS12/RSA_legacy' -v`"
+}

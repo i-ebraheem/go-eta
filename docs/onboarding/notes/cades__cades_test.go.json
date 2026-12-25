@@ -1,0 +1,118 @@
+{
+ "path": "cades/cades_test.go",
+ "title": "Checking the seal against outsiders",
+ "summary": "Tests that signatures built by `cades` verify, resist tampering, carry only the signer's certificate, are detached, fail with an error that says why, and are accepted by the separate tool OpenSSL when it is installed. The most telling test checks a signature that ships in ETA's own developer kit.",
+ "before": [
+  "**OpenSSL** is a widely used independent cryptography program; agreeing with it is evidence the bytes are well formed.",
+  "A **self-signed certificate** is issued by its own key, which is fine for tests."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 26,
+   "title": "Imports",
+   "note": "The test is inside package `cades`, so it can reach private types such as `signedData`. It also uses `eta.Serialize`, which produces the canonical text of a document (one agreed spelling, so that everyone hashes the same bytes)."
+  },
+  {
+   "from": 27,
+   "to": 57,
+   "title": "Throwaway certificate and signer",
+   "note": "`testCert` makes a 2048-bit RSA key and a certificate for it, valid from an hour ago for the requested time, marked for digital signing. `testSigner` wraps that pair in a `signer.Signer` for one year.",
+   "go": "`t.Helper()` makes a failure report the caller's line. `|` combines the two permission bits."
+  },
+  {
+   "from": 58,
+   "to": 88,
+   "title": "Sign, verify, and break it",
+   "note": "Sign a short text at a fixed time, verify it, and check the content type, time, certificate name and message digest. Then verify against different data: it **must** fail.",
+   "why": "A test that only checks success would still pass if `Verify` accepted everything.",
+   "go": "`p.SigningTime.Equal(now)` compares moments correctly, ignoring time zone differences."
+  },
+  {
+   "from": 89,
+   "to": 98,
+   "title": "Look inside the envelope",
+   "note": "Decodes the two layers again and checks the version (3), a single digest algorithm, and that it is SHA-256."
+  },
+  {
+   "from": 99,
+   "to": 112,
+   "title": "Is it really detached?",
+   "note": "**Detached** means the envelope does not carry a copy of the signed content. The struct that `cades` decodes with has no field for content, and Go's decoder ignores what a struct does not declare. So the test reads the inner box **raw** and checks that nothing follows the content type.",
+   "why": "Without this, a signature with the document packed inside would still pass the other checks here.",
+   "go": "`asn1.RawValue` keeps a value as undecoded bytes, so you can look inside it in a second step."
+  },
+  {
+   "from": 113,
+   "to": 136,
+   "title": "A second opinion from OpenSSL",
+   "note": "If `openssl` is on the machine, write the signature, data and certificate to temporary files and ask it to verify them, then check its printout names the expected attributes. Without OpenSSL, this part is silently skipped.",
+   "go": "`exec.LookPath` finds a program; `exec.Command(...).CombinedOutput()` runs it and collects what it prints. `write := func(...)` stores a function in a variable.",
+   "lines": {
+    "124": "`-content` hands OpenSSL the detached data separately.",
+    "130": "Each name is how OpenSSL prints one of the signed attributes."
+   }
+  },
+  {
+   "from": 137,
+   "to": 161,
+   "title": "End to end with a PKCS#12 file",
+   "note": "Builds a password-protected bundle, checks a wrong password is rejected, opens it through `signer.Open`, and runs `signer.Test`, checking the key type and a 40-character thumbprint. It also checks that the Windows store is refused on systems whose path separator is `/`, meaning not Windows."
+  },
+  {
+   "from": 162,
+   "to": 174,
+   "title": "ETA's own signed sample: load it",
+   "note": "Reads the signed document from ETA's developer kit and serializes it with this module to get the canonical text.",
+   "why": "This is the strongest evidence available here: someone else's signature agrees with this module's serialization and parser. It is still a sample, not the live ETA."
+  },
+  {
+   "from": 175,
+   "to": 205,
+   "title": "ETA's own signed sample: check it",
+   "note": "Takes the base64 signature out of the `signatures` list and verifies it against that text. It also confirms the content type is `digestedData`, the algorithm is `rsaEncryption`, and only one certificate is embedded.",
+   "go": "An inline struct with `json` tags picks just the fields wanted; the rest of the JSON is ignored."
+  },
+  {
+   "from": 206,
+   "to": 229,
+   "title": "Two helpers",
+   "note": "`trimBOM` removes the three invisible bytes some editors put at the start of a file (the **byte order mark**), which the JSON reader would reject. `certificates` unpacks a signature and returns the certificates inside."
+  },
+  {
+   "from": 230,
+   "to": 250,
+   "title": "Only the signer's certificate",
+   "note": "The bundle includes a second certificate standing in for an authority. The signature must still embed just the signer's one."
+  },
+  {
+   "from": 251,
+   "to": 283,
+   "title": "Both algorithm names",
+   "note": "Signs once with the default and once with `WithSHA256WithRSA`, checks the reported algorithm name each time, and, if OpenSSL is present, has it verify both.",
+   "go": "The `for` loop ranges over an inline list of cases; `continue` skips to the next one when OpenSSL is missing."
+  },
+  {
+   "from": 284,
+   "to": 314,
+   "title": "Errors from Verify say why",
+   "note": "Builds two broken envelopes: one with an extra byte at the end, one with the certificate list emptied. `Verify` must refuse both, and neither message may contain `<nil>`.",
+   "why": "`<nil>` in a message means an error value that did not exist was formatted into the text, which tells the reader nothing about the cause.",
+   "go": "`for name, bad := range map[string][]byte{...}` loops over a small table of named cases. `append(der, 0)` adds one byte to a slice."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why is the test using ETA's SDK sample valuable?",
+   "options": [
+    "It proves the real ETA accepts the signatures",
+    "It checks a signature made by someone else against this module's own serialization and parser",
+    "It tests the Windows token",
+    "It measures speed"
+   ],
+   "answer": 1,
+   "why": "Code that only verifies its own output can agree with itself and still be wrong."
+  }
+ ],
+ "try": "Run the sample check and the certificate check: `go test ./cades -run 'TestVerifySDKSignedSample|TestSignerCertificateOnly' -v`"
+}

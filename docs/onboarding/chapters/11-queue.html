@@ -1,0 +1,279 @@
+<!-- {"id":"queue","title":"The queue","minutes":25,"line":"queue"} -->
+<section class="chapter" id="ch-queue" data-line="queue">
+<h1>The queue</h1>
+<p class="lede">You send a document and the line goes dead. Did ETA get it? If you guess "no" and it did, one sale is reported twice. If you guess "yes" and it did not, it is never reported. The queue exists to avoid guessing.</p>
+
+<h2>The deal</h2>
+<p>The queue works over <b>rows in your own table</b>. You implement three methods, <a class="src" href="#/read/queue/queue.go?L=159">Store</a>: <code>Due</code> (what to send), <code>ToPoll</code> (what to ask about) and <code>Save</code>. You call <a class="src" href="#/read/queue/runner.go?L=295">RunOnce</a> on your own schedule. One call is one <b>pass</b>: send what is due, then ask about what was sent. It starts nothing in the background. <code>ToPoll</code> has one duty that is easy to miss: every row must get its turn, so leave out rows that are not due yet and order the rest by when they were last saved (<a class="src" href="#/read/queue/queue.go?L=170">queue/queue.go:170</a>).</p>
+
+<h2>Where a row can go</h2>
+<figure class="diagram">
+<svg viewBox="0 0 360 196" role="img" aria-label="pending to submitted to valid; pending or submitted to invalid; valid to cancelled or rejected; a pending row may be deferred and tried again">
+<g fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round">
+<path d="M48 54H310"/>
+<path d="M48 54C48 110 150 90 170 144M170 54V144"/>
+<path d="M310 54V144M310 70C310 110 246 100 246 144"/>
+</g>
+<path d="M38 63C4 108 66 118 52 68" fill="none" stroke="var(--ink-2)" stroke-width="2.5" stroke-dasharray="5 4"/>
+<g fill="var(--surface)" stroke="var(--line)" stroke-width="5"><circle cx="48" cy="54" r="13"/><circle cx="170" cy="54" r="13"/><circle cx="310" cy="54" r="13"/><circle cx="170" cy="150" r="13"/><circle cx="246" cy="150" r="13"/><circle cx="310" cy="150" r="13"/></g>
+<g text-anchor="middle" font-weight="750"><text x="48" y="28">pending</text><text x="170" y="28">submitted</text><text x="310" y="28">valid</text><text x="40" y="128" class="dim">deferred</text><text x="170" y="184">invalid</text><text x="240" y="184">rejected</text><text x="319" y="184">cancelled</text></g>
+</svg>
+<figcaption><code>pending</code> is the only state that gets sent. <code>cancelled</code> and <code>rejected</code> appear only when final. A lookup may also move a pending row straight to whatever ETA says.</figcaption>
+</figure>
+
+<h2>Write it down before you send</h2>
+<p>Before the request goes out, the runner saves the body and adds one to <code>Attempts</code> (<a class="src" href="#/read/queue/runner.go?L=690">queue/runner.go:690</a>). So the meaning of <code>Attempts &gt; 0</code> on a pending row is: <b>ETA may already have this</b>. Before sending such a row again, the runner <b>looks it up</b> (<a class="src" href="#/read/queue/runner.go?L=536">queue/runner.go:536</a>). Only the answer "I do not have it", <code>ErrNotFound</code>, leads to a resend, and the resend is the same bytes.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/runner.go?L=535">queue/runner.go, lines 535 to 548</a></figcaption><pre class="code" data-src="queue/runner.go" data-from="535" data-to="548" tabindex="0"><code>		it.Status = Pending
+		if it.Attempts &gt; 0 &amp;&amp; canLookup {
+			if err := p.pace(); err != nil {
+				return nil, false, err
+			}
+			state, err := lookuper.Lookup(p.ctx, it)
+			switch {
+			case err == nil:
+				if err := p.found(it, state); lost(err) {
+					if r.Ordered {
+						return ready, false, nil
+					}
+				} else if err != nil {
+					return nil, false, err</code></pre></figure>
+
+<h2>Simulator: break the network</h2>
+<p>Three rows wait. Choose how ETA behaves, then run a pass. Then move the clock and run another. This is a small model of the runner's rules, not the runner itself.</p>
+<div class="panel sim">
+<div class="row">
+<label class="field">ETA during the next pass<select data-in="mode">
+<option value="ok">works</option><option value="offline">offline (no answers)</option><option value="lost">takes it, answer is lost</option><option value="429">429: slow down</option><option value="auth">401: credentials refused</option><option value="refuse">refuses document B in its answer</option><option value="bad">400 for any request holding B</option></select></label>
+<label class="field">Rows are<select data-in="ordered"><option value="0">invoices (any order)</option><option value="1">receipts (Ordered)</option></select></label>
+</div>
+<label class="note"><input type="checkbox" data-in="index"> ETA's search has not indexed what it received yet</label>
+<div class="row" style="margin-top:10px">
+<button type="button" class="btn small" data-a="run">Run a pass</button>
+<button type="button" class="btn ghost small" data-t="30">+30 s</button>
+<button type="button" class="btn ghost small" data-t="120">+2 min</button>
+<button type="button" class="btn ghost small" data-t="900">+15 min</button>
+<button type="button" class="btn ghost small" data-a="reset">Reset</button>
+<span class="clock out" data-o="clock"></span>
+</div>
+<div class="rows"></div>
+<b class="note">What the last pass did</b>
+<ol class="log" aria-live="polite"></ol>
+</div>
+<p><b>Try these.</b> Lose the answer, move 2 minutes, run a normal pass: the rows are found, not sent again. Then repeat with the search not indexed: watch the duplicate answer. Then turn on Ordered and refuse B.</p>
+
+<h2>The rules the simulator follows</h2>
+<table class="plain">
+<tr><th>What happened</th><th>What the row gets</th><th>runner.go</th></tr>
+<tr><td>No answer, or a 5xx</td><td>attempt counted; back-off 1, 2, 4 minutes, up to 1 hour</td><td><a class="src" href="#/read/queue/runner.go?L=101">line 101</a></td></tr>
+<tr><td>429</td><td>not counted; wait Retry-After or 60 s; the whole pass stops</td><td><a class="src" href="#/read/queue/runner.go?L=135">line 135</a></td></tr>
+<tr><td>401, 403</td><td>not counted; 15 minutes; never the row's fault</td><td><a class="src" href="#/read/queue/runner.go?L=144">line 144</a></td></tr>
+<tr><td>422, same submission again</td><td>attempt counted; wait Retry-After or 60 s</td><td><a class="src" href="#/read/queue/runner.go?L=138">line 138</a></td></tr>
+<tr><td>400 or 413 for a batch</td><td>attempt undone, rows resent one by one</td><td><a class="src" href="#/read/queue/runner.go?L=732">line 732</a></td></tr>
+<tr><td>A document refused</td><td><code>invalid</code>, but if an earlier send may have delivered it, look up first</td><td><a class="src" href="#/read/queue/runner.go?L=815">line 815</a></td></tr>
+<tr><td>Lookup itself fails</td><td>put off; never marked invalid</td><td><a class="src" href="#/read/queue/runner.go?L=555">line 555</a></td></tr>
+<tr><td>Ordered mode</td><td>stops at the first row not due or put off</td><td><a class="src" href="#/read/queue/runner.go?L=26">line 26</a></td></tr>
+</table>
+<p class="note">Left out of the model: <code>Prepare</code> and <a class="src" href="#/read/queue/queue.go?L=54">Hold</a>, claims (<a href="#/learn/claims">next chapter</a>), batch size limits (100 invoices, 500 receipts) and the half-second pause between lookups. Its ETA is made up: here a 429 carries no Retry-After, a duplicate asks for 10 minutes, and the status of a delivered document is always valid.</p>
+<div class="callout warn"><p><b>A known limit.</b> If ETA's search stays behind for so long that a resend is refused as "already received" and the lookup still finds nothing, the row ends up <code>invalid</code> although ETA has the document. The README says so.</p></div>
+
+<h2>Two smaller doors</h2>
+<p><a class="src" href="#/read/queue/runner.go?L=331">Submit</a> sends just the rows you name, now. <a class="src" href="#/read/queue/runner.go?L=363">Refresh</a> asks ETA about just those. Both refuse to run while another pass of the same runner is running (<code>ErrBusy</code>).</p>
+</section>
+<style>
+#ch-queue a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-queue figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-queue figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-queue figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-queue .diagram svg{width:100%;overflow:visible}
+#ch-queue .diagram svg text{fill:var(--ink)}
+#ch-queue .diagram svg .dim{fill:var(--ink-2)}
+#ch-queue .diagram svg .mono{font-family:var(--font-mono)}
+#ch-queue .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-queue .row.tight{margin:0}
+#ch-queue .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-queue .note{font-size:.9rem;color:var(--ink-2)}
+#ch-queue .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-queue details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-queue summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-queue details[open]>summary{margin-bottom:10px}
+
+#ch-queue .diagram svg{max-width:520px}
+#ch-queue .diagram svg text{font-size:13px}
+#ch-queue .rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 12px}
+#ch-queue .card{border:3px solid var(--c);border-radius:var(--r);padding:8px 10px;background:var(--surface);min-width:0;font-size:.85rem}
+#ch-queue .card h4{margin:0 0 4px;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#ch-queue .card dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:0 8px;margin:0;font-family:var(--font-mono);font-size:.78rem}
+#ch-queue .card dd{margin:0;overflow-wrap:anywhere}
+#ch-queue .card[data-s=pending]{--c:var(--l-queue)}#ch-queue .card[data-s=submitted]{--c:var(--l-core)}#ch-queue .card[data-s=valid]{--c:var(--good)}#ch-queue .card[data-s=invalid]{--c:var(--bad)}
+#ch-queue .log{font-size:.85rem;padding-left:1.6em;margin:6px 0 0;min-height:3em}
+#ch-queue .log li{margin-bottom:3px}
+#ch-queue td:last-child{white-space:nowrap}
+#ch-queue .clock{margin-left:auto;font-weight:700}
+</style>
+<script>
+(()=>{
+const ID = 'queue';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+const F = 'queue/runner.go';
+const ref = n => ` <a class="src" href="#/read/${F}?L=${n}">:${n}</a>`;
+const LN = {
+  notdue: 501, lookup: 536, found: 659,
+  nf: 551, lfail: 555,
+  save: 690, ok: 786, split: 734,
+  refuse: 815, fail: 757, all: 474,
+  poll: 846, block: 307,
+};
+function init() {
+  const mode = $('[data-in=mode]'), ordered = $('[data-in=ordered]'), index = $('[data-in=index]');
+  const rowsBox = $('.rows'), logBox = $('.log');
+  let rows, now, taken;
+  const clock = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  const draw = () => {
+    $('[data-o=clock]').textContent = 'clock ' + clock(now);
+    rowsBox.innerHTML = rows.map(r => `<div class="card" data-s="${r.status}"><h4><span>row ${r.id}</span><span>${r.status}</span></h4><dl><dt>Attempts</dt><dd>${r.attempts}</dd><dt>next try</dt><dd>${r.status === 'pending' || r.status === 'submitted' ? (r.next > now ? clock(r.next) : 'now') : '-'}</dd><dt>error</dt><dd>${r.err || '-'}</dd><dt>at ETA</dt><dd>${r.atEta ? 'yes' : 'no'}</dd></dl></div>`).join('');
+  };
+  const reset = () => {
+    now = 0; taken = new Set();
+    rows = ['A', 'B', 'C'].map(id => ({ id, status: 'pending', attempts: 0, next: 0, err: '', atEta: false }));
+    logBox.innerHTML = '<li>Nothing yet. "At ETA" is what really happened; the runner cannot see that column.</li>';
+    draw();
+  };
+
+  const pass = () => {
+    const m = mode.value, isOrdered = ordered.value === '1', log = [];
+    const say = (s, n) => log.push(s + (n ? ref(n) : ''));
+    const backoff = n => Math.min(3600, 60 * 2 ** (n - 1));
+    const later = (r, attempts, delay, code) => { r.attempts = attempts; r.next = now + delay; r.err = code; };
+    /* a failure of access or pace concerns every row */
+    const global = m === '429' ? ['rate_limited', 60] : m === 'auth' ? ['auth', 900] : null;
+    const lookup = r => m === 'offline' ? 'network' : global ? 'global' : r.atEta && !index.checked ? 'found' : 'notfound';
+    const found = r => { r.status = 'submitted'; r.next = now + 30; r.err = ''; say(`${r.id}: the lookup found it. Now submitted, not sent again.`, LN.found); };
+    let blocked = false;
+
+    /* collect */
+    const due = rows.filter(r => r.status === 'pending' && (isOrdered || r.next <= now));
+    const ready = [];
+    for (let i = 0; i < due.length; i++) {
+      const r = due[i];
+      if (r.next > now) { say(`${r.id} is not due until ${clock(r.next)}. Ordered: nothing after it may go.`, LN.notdue); break; }
+      if (r.attempts > 0) {
+        say(`${r.id} has Attempts ${r.attempts}: look it up first.`, LN.lookup);
+        const a = lookup(r);
+        if (a === 'found') { found(r); continue; }
+        if (a === 'global') {
+          const [code, delay] = global;
+          later(r, r.attempts, delay, code);
+          if (!isOrdered) [...ready, ...due.slice(i + 1).filter(x => x.next <= now)].forEach(x => later(x, x.attempts, delay, code));
+          say(`The lookup was answered with ${m}: ${isOrdered ? 'this row waits and the pass stops' : 'every pending row waits and the pass stops'}.`, LN.lfail);
+          blocked = true; ready.length = 0; break;
+        }
+        if (a === 'network') {
+          later(r, r.attempts, 60, 'lookup_failed');
+          say(`${r.id}: the lookup failed. That says nothing about the document. Wait 60 s.`, LN.lfail);
+          if (isOrdered) break;
+          continue;
+        }
+        say(`${r.id}: ETA says it does not have it. Send the same bytes again.`, LN.nf);
+      }
+      ready.push(r);
+    }
+
+    /* send */
+    let batches = ready.length ? [ready] : [];
+    while (batches.length && !blocked) {
+      const batch = batches.shift(), names = batch.map(r => r.id).join(', ');
+      batch.forEach(r => r.attempts++);
+      say(`Save first: ${names} get one more attempt. Then send ${batch.length > 1 ? 'them in one request' : 'it'}.`, LN.save);
+      const key = names;
+      const dup = taken.has(key) && batch.every(r => r.atEta) && (m === 'ok' || m === 'lost' || m === 'refuse' || m === 'bad');
+      let fail = null;
+      if (m === 'offline') fail = { code: 'unavailable', counted: true };
+      else if (global) fail = { code: global[0], delay: global[1], counted: false, all: true };
+      else if (dup) fail = { code: 'duplicate', delay: 600, counted: true };
+      else if (m === 'bad' && batch.some(r => r.id === 'B')) {
+        if (batch.length > 1) {
+          batch.forEach(r => r.attempts--);
+          say('400 for the batch: one bad document may be the cause. Undo the attempt and send one by one.', LN.split);
+          batches.unshift(...batch.map(r => [r]));
+          continue;
+        }
+        const r = batch[0], total = r.attempts;
+        r.attempts--;
+        if (total > 1 && lookup(r) === 'found') found(r);
+        else { r.status = 'invalid'; r.err = 'refused'; say(`${r.id} alone still gets 400: invalid.`, LN.refuse); }
+        continue;
+      } else {
+        const fresh = batch.filter(r => !r.atEta && !((m === 'refuse') && r.id === 'B'));
+        const held = batch.filter(r => r.atEta);
+        fresh.forEach(r => r.atEta = true);
+        taken.add(key);
+        if (m === 'lost') fail = { code: 'unavailable', counted: true, lost: true };
+        else {
+            for (const r of batch) {
+            if (fresh.includes(r)) { r.status = 'submitted'; r.next = now + 30; r.err = ''; say(`${r.id} accepted: submitted, ask in 30 s.`, LN.ok); continue; }
+            const why = held.includes(r) ? 'already received' : 'rejected';
+            if (r.attempts > 1) {
+              say(`${r.id} is refused (${why}), but an earlier send may have delivered it: look it up.`, LN.refuse);
+              if (lookup(r) === 'found') { found(r); continue; }
+            }
+            r.status = 'invalid'; r.err = why; say(`${r.id}: invalid (${why}).`, LN.refuse);
+          }
+          continue;
+        }
+      }
+      batch.forEach(r => {
+        const before = r.attempts - 1;
+        later(r, fail.counted ? r.attempts : before, fail.delay || backoff(before + 1), fail.code);
+      });
+      say(fail.lost ? 'ETA took the request but the answer never arrived. The runner cannot know.' : fail.code === 'duplicate' ? '422: ETA has seen this exact submission. Put the rows off.'
+        : `The request failed (${fail.code}). ${fail.counted ? 'The attempt stays counted.' : 'ETA certainly did not take it: the attempt is not counted.'}`, LN.fail);
+      if (fail.all) {
+        blocked = true;
+        if (!isOrdered) say('This concerns every row: nothing more is sent and nothing is polled.', LN.all);
+      }
+      break;
+    }
+
+    /* poll */
+    if (!blocked) {
+      const ask = rows.filter(r => r.status === 'submitted' && r.next <= now);
+      for (const r of ask) {
+        if (m === 'offline') { later(r, r.attempts, 60, 'status_failed'); say(`Asking about ${r.id} failed. It stays submitted.`, LN.poll); }
+        else if (global) { ask.slice(ask.indexOf(r)).forEach(x => later(x, x.attempts, global[1], global[0])); say(`Polling got ${m}: every due row waits.`, LN.poll); break; }
+        else { r.status = 'valid'; r.err = ''; say(`Asked about ${r.id}: valid.`, LN.poll); }
+      }
+    } else say('No polling in this pass.', LN.block);
+    if (!log.length) say('Nothing was due.');
+    logBox.innerHTML = log.map(l => `<li>${l}</li>`).join('');
+    draw();
+  };
+  on($('[data-a=run]'), 'click', pass);
+  on($('[data-a=reset]'), 'click', reset);
+  $$('[data-t]').forEach(b => on(b, 'click', () => { now += Number(b.dataset.t); draw(); }));
+  on(ordered, 'change', reset);
+  mode.value = 'lost';
+  ordered.value = '0';
+  index.checked = false;
+  reset();
+}
+})();
+</script>

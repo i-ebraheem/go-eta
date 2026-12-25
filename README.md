@@ -8,6 +8,8 @@ It covers building and validating documents, canonical serialization, CAdES-BES 
 
 It owns no tables, opens no transactions, reads no settings, logs nothing and runs no background work of its own. CGO is not needed.
 
+**New to the code?** [The newcomer guide](docs/onboarding/README.md) walks through this repository line by line. It is a single page, `docs/onboarding/go-eta-guide.html`: clone the repository or download the file and open it in a browser, because GitHub shows HTML as source.
+
 ```
 go get github.com/i-ebraheem/go-eta
 ```

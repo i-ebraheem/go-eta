@@ -1,0 +1,110 @@
+{
+ "path": "messages/signature.go",
+ "title": "Explaining signature failures",
+ "summary": "ITIDA's validation codes (numbers from 4040 to 4164) say what is wrong with an electronic signature. This file turns them into advice: whether the problem is in the software, in your certificate, or on the checker's side.",
+ "before": [
+  "A **digital signature** proves who sent a document and that it was not changed; a **certificate** is the signer's digital identity, issued by a company.",
+  "**CAdES-BES** is the signature format ETA accepts; go-eta produces it."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 11,
+   "title": "Two standard endings",
+   "note": "Most texts end with one of two sentences of advice: ask your software supplier, or contact the company that issued your signing certificate (`راجع الجهة المصدرة...` means the same as the English).",
+   "go": "`const ( ... )` groups constants; these are strings with a leading space so they can be appended."
+  },
+  {
+   "from": 12,
+   "to": 15,
+   "title": "software and certificate",
+   "note": "Two helpers that glue the right ending onto a sentence in both languages, so the advice is written once.",
+   "lines": {
+    "12": "For faults in how the signature was built.",
+    "14": "For faults in the certificate itself."
+   }
+  },
+  {
+   "from": 16,
+   "to": 21,
+   "title": "notBES",
+   "note": "The text for a signature in a different format: that format is not allowed, only CAdES-BES. The format's name is inserted.",
+   "go": "Strings are joined with `+`."
+  },
+  {
+   "from": 22,
+   "to": 27,
+   "title": "A failure on the checker's side",
+   "note": "The validator could not check revocation through **OCSP**, an online service that says whether a certificate has been cancelled. The advice: send again later, and if it persists contact the certificate issuer."
+  },
+  {
+   "from": 28,
+   "to": 36,
+   "title": "4040 to 4043: the signature itself",
+   "note": "Not a valid CAdES signature; its attributes (the extra facts stored inside it) cannot be read; or integrity failed, meaning it does not match the signer's certificate.",
+   "go": "The `code` is a string, so the case values are quoted."
+  },
+  {
+   "from": 37,
+   "to": 46,
+   "title": "4044 to 4049: missing or unreadable parts",
+   "note": "No signing time; signer certificate not the one the signature names; the SigningCertificateV2 attribute (which pins the certificate) unreadable; no **message digest**, the fingerprint of the signed document; signature unreadable."
+  },
+  {
+   "from": 47,
+   "to": 56,
+   "title": "4062 to 4068: detached, and wrong formats",
+   "note": "4062: the signature must be **detached**, not containing the document it signs. 4065 to 4068 are other CAdES variants that are refused."
+  },
+  {
+   "from": 57,
+   "to": 66,
+   "title": "More formats, and revocation checks",
+   "note": "4069 to 4071 are further CAdES variants and 4072 to 4079 plain CMS (the general signature container CAdES is built on): all refused. 4101 to 4108 are the validator's OCSP failures."
+  },
+  {
+   "from": 67,
+   "to": 75,
+   "title": "4151 to 4153: self-signed, too early, unknown",
+   "note": "A self-signed certificate (one that vouches for itself) is not accepted, use a licensed Egyptian issuer. A certificate not yet valid at signing time points to a wrong computer clock. If revocation could not be checked, send again later.",
+   "watch": "4153 does not use the `certificate` helper because its advice starts with sending again."
+  },
+  {
+   "from": 76,
+   "to": 87,
+   "title": "4154 to 4159: the chain and expiry",
+   "note": "A certificate is trusted through a **chain** of issuers up to a root. These say: the chain does not reach the Egypt Root CA; issuer certificates are missing; the certificate is revoked; the chain cannot be built; the certificate has expired, renew it."
+  },
+  {
+   "from": 88,
+   "to": 92,
+   "title": "4164 and unknown codes",
+   "note": "The signer certificate is missing from the signature. Any other code returns `false`, and the caller keeps the original message."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "A user gets code `4159`. What should they do?",
+   "options": [
+    "Renew the signing certificate",
+    "Ask the software supplier to change the format",
+    "Wait and resend",
+    "Fix the buyer's registration number"
+   ],
+   "answer": 0,
+   "why": "4159 is an expired certificate."
+  },
+  {
+   "q": "What kind of problem are codes 4101 to 4108?",
+   "options": [
+    "The signature format is wrong",
+    "The validator could not check revocation on its side",
+    "The certificate is self-signed",
+    "The PIN is wrong"
+   ],
+   "answer": 1,
+   "why": "They all map to `revocationService`."
+  }
+ ],
+ "try": "`go test ./messages -run TestSignatureCodes -v`"
+}

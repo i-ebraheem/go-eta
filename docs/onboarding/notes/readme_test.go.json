@@ -1,0 +1,19 @@
+{
+"path": "readme_test.go",
+"title": "Keeping the README honest",
+"summary": "A test that checks the code samples in the README are still copies of real example code in the repository, which the compiler checks.",
+"before": ["Documentation examples tend to go stale: the code changes and the copy in the README does not."],
+"segments": [
+ {"from": 1, "to": 17, "title": "Flattening text",
+  "note": "`flatten` trims the spaces and tabs at both ends of every line, so that indentation differences do not count.",
+  "go": "`regexp` provides **regular expressions**, patterns for finding text."},
+ {"from": 18, "to": 39, "title": "Compare each marked snippet",
+  "note": "The pattern finds a comment `<!-- from: path -->` followed by a Go code block. There must be exactly three. Each block must appear inside the named source file.",
+  "why": "The named files are test files, so `go test` compiles them; a README sample that matches them uses names and types that really exist.",
+  "watch": "Changing an example without updating the README, or the other way round, fails the tests.",
+  "go": "`(?s)` lets `.` match newlines; `\\S+` is a run of non-space characters; `.*?` matches as little as possible.",
+  "lines": {"25": "Windows line endings are normalised first.", "27": "If a marker is removed or mistyped, the count is wrong and the test says so."}}
+],
+"quiz": [],
+"try": "Run it: `go test -run TestReadmeSnippets -v .`"
+}

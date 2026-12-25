@@ -1,0 +1,14 @@
+{
+ "path": "codes/lists/data/.gitattributes",
+ "title": "Tell Git: do not touch these bytes",
+ "summary": "A settings file read by Git for this folder. It stops line ending conversion on the JSON lists, so their fingerprints keep matching `SOURCE` on every operating system.",
+ "before": [
+  "Windows and Linux mark the end of a line differently, and Git can be set to convert between them when you check files out."
+ ],
+ "segments": [
+  {"from": 1, "to": 2, "title": "The rule",
+   "note": "`*.json -text` means: treat the JSON files here as not being text, so never convert their line endings. The downloaded files use `\\r\\n`, and `TestSourceHashes` checks that this survives."}
+ ],
+ "quiz": [],
+ "try": "Ask Git what it will do: `git check-attr text codes/lists/data/TaxTypes.json` (the answer is `unset`)."
+}

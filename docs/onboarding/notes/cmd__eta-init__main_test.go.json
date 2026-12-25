@@ -1,0 +1,107 @@
+{
+ "path": "cmd/eta-init/main_test.go",
+ "title": "Proving the generated code really works",
+ "summary": "These tests run the generator into throwaway modules and then compile, vet and test what came out, for Linux and Windows, with and without `-tags noeta`. They are where the promise \"a noeta build does not link go-eta\" is checked.",
+ "before": [
+  "A **test** is a function named `TestXxx(t *testing.T)` in a file ending `_test.go`; `go test` runs it.",
+  "`main.go` in the same folder defines `run`, which these tests call."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 14,
+   "title": "Imports",
+   "note": "Besides `testing`, the key one is `os/exec`, which starts other programs. These tests run the real `go` command."
+  },
+  {
+   "from": 15,
+   "to": 39,
+   "title": "app: a pretend customer application",
+   "note": "Creates an empty module in a temporary folder that depends on this repository. The `replace` line in its `go.mod` says \"do not download go-eta, use this folder on disk\".\n\nThe **regular expression** (a text pattern) on line 32 copies the repository's own `require` entries, and `go.sum` (the file of checksums for dependencies) is copied too.",
+   "why": "With requirements and checksums already in place, the generated module builds with no network.",
+   "go": "`t.Helper()` makes failures point at the line that called this function. `t.TempDir()` returns a fresh folder that is deleted when the test ends. `t.Fatal` stops the test."
+  },
+  {
+   "from": 40,
+   "to": 63,
+   "title": "Two helpers: write a file, run go",
+   "note": "`write` creates parent folders and then the file. `goCommand` runs `go` inside a given folder for a given target operating system (`GOOS`).\n\nThe settings on lines 55 and 56 switch off the network (`GOPROXY=off`, `GOSUMDB=off`), ignore any surrounding workspace (`GOWORK=off`), forbid downloading another Go version and disable cgo (calling C code).",
+   "why": "`CGO_ENABLED=0` matches how go-eta promises to build, and setting `GOOS=windows` lets a Linux machine check the Windows build.",
+   "go": "`args ...string` accepts any number of strings. The standard output and error of the command are collected in two buffers."
+  },
+  {
+   "from": 64,
+   "to": 95,
+   "title": "serviceTest: a test that writes a test (part 1)",
+   "note": "This function returns Go source code as text. That text is saved inside the generated package as `service_test.go` and run there. Which lines it includes depends on which documents were generated.\n\nFor receipts it issues one receipt: 3 items at 11.40 each, so the total must be `34.2`, the uuid (a SHA-256 written as 64 characters) must have length 64, and the QR text must contain it. A sale with quantity `\"x\"` must come back as a `ValidationError`. When ETA is off, the answer must be `ErrDisabled`."
+  },
+  {
+   "from": 96,
+   "to": 135,
+   "title": "serviceTest (part 2): imports, settings and the check",
+   "note": "The imports and credentials are assembled to match the kind, because Go refuses to compile unused imports.\n\nInside the generated code, `check` states the expectation: an **enabled** service must fail with `not implemented`, because the generated store is a blank you have not filled in. A **disabled** one must succeed and send nothing.",
+   "lines": {
+    "122": "These two lines keep `errors` and `strings` \"used\" when no receipt code needs them."
+   }
+  },
+  {
+   "from": 136,
+   "to": 163,
+   "title": "serviceTest (part 3): no HTTP at all",
+   "note": "The generated test points all of ETA's addresses at a local server that only counts requests. It builds the service first switched off, then switched on, uses it, closes it, and requires a count of zero.\n\n`Available` is false in a noeta build, so `s.Enabled()` must then be false even when the setting says true.",
+   "go": "`httptest.NewServer` starts a real HTTP server on your machine for tests. `atomic.Int32` is a counter that is safe to increase from several goroutines (lightweight threads) at once."
+  },
+  {
+   "from": 164,
+   "to": 191,
+   "title": "TestGeneratedCode: set up one module per kind",
+   "note": "Skipped in `-short` mode or without a `go` command. Line 175 downloads this repository's dependencies first, so the offline builds find them in the module cache.\n\nFor `invoice`, `receipt` and `both` it generates the package, adds the generated test and asks `gofmt -l` to list badly formatted files.",
+   "go": "`t.Run` creates a named **subtest**. `t.Parallel()` lets the three run at the same time.",
+   "watch": "The format check reports only if `gofmt` ran successfully. If `gofmt` is not found, nothing is checked."
+  },
+  {
+   "from": 192,
+   "to": 222,
+   "title": "Build, vet, inspect, test",
+   "note": "Four combinations: with and without the tag, for Linux and Windows. `vet` is Go's checker for suspicious code. `go list -deps` prints every package that ends up in the program, and that list is the evidence:\n\nwith `noeta`, nothing containing `go-eta` or `pkcs12`; without it, go-eta must be there; and a receipt-only application must not pull in the signing packages. Then the generated test runs on this machine's system.",
+   "why": "Compiling alone would not notice that an unwanted package crept back in. The dependency list does.",
+   "lines": {
+    "199": "Paths starting `vendor/` are copies inside Go's standard library and are ignored.",
+    "204": "This is the noeta promise, checked."
+   }
+  },
+  {
+   "from": 223,
+   "to": 238,
+   "title": "pinTest: swap in a working store",
+   "note": "For invoice kinds, the blank store is replaced by an in-memory one from `testdata`, together with extra tests about what a wrong PIN or a missing token costs. The `.txt` ending stops Go from treating those files as part of this package."
+  },
+  {
+   "from": 239,
+   "to": 250,
+   "title": "Two traps in folder names",
+   "note": "A folder called `init` must be refused, since a package of that name cannot be imported. And a folder below a parent called `[x]` that already holds another package must be refused too: brackets in a path must be read as ordinary characters."
+  },
+  {
+   "from": 251,
+   "to": 290,
+   "title": "TestRefusals: what the generator must reject",
+   "note": "A list of bad command lines, each of which must fail: missing or unknown flags, the module root, paths leading outside (also through a symbolic link), a nested module, illegal or reserved names, and folders already in use. Running outside any module must fail too.\n\nThen it checks nothing was left behind, and that from a subfolder `-dir` is relative to that subfolder.",
+   "watch": "On Windows a failure to create the symbolic link is tolerated, yet `link/x` is still expected to be refused. Without the link that case would be accepted and the test would fail."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "How does the test know a noeta build contains no go-eta code?",
+   "options": [
+    "It searches the generated files for the word `go-eta`",
+    "It lists the dependencies with `go list -deps` under that tag",
+    "It compares the size of the two programs",
+    "It deletes go-eta before building"
+   ],
+   "answer": 1,
+   "why": "The dependency list is what the compiler would actually link, which text searching cannot tell you."
+  }
+ ],
+ "try": "Run the refusal cases and watch them pass: `go test ./cmd/eta-init -run TestRefusals -v`"
+}

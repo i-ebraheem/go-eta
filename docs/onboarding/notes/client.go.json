@@ -1,0 +1,705 @@
+{
+ "path": "client.go",
+ "title": "The one door to ETA",
+ "summary": "The `Client` is how this library talks to ETA over the web: it logs in, keeps the access token, spaces out calls, sends requests and turns failures into `APIError`. The invoice, receipt, code and document type packages all send their requests through it. It is built to keep your secrets out of error messages.",
+ "before": [
+  "**HTTP** is the request and response protocol of the web: a method (GET, POST, PUT), an address, **headers** (name and value notes) and a **body** (the content).",
+  "An **access token** is a temporary pass: you show your ID and secret once, get a pass, and show the pass on later calls.",
+  "A **goroutine** is a lightweight thread; a server built in Go runs many at once, and they may all use the same client.",
+  "Nothing here has been run against the real ETA; it follows the SDK and is tested with fake servers."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 5,
+   "title": "The package's front page",
+   "note": "The comment right above `package eta` documents the whole package: amounts, canonical serialization and this client. It also states honestly that only fakes and SDK samples have been used to test it.",
+   "go": "A comment placed directly above `package` is what `go doc` shows for the package."
+  },
+  {
+   "from": 6,
+   "to": 14,
+   "title": "Imports, first half",
+   "note": "`context` carries cancellation and deadlines, `crypto/tls` and `crypto/x509` handle encrypted connections and certificates, `encoding/base64` and `encoding/json` encode data, and `errors`, `fmt`, `io` cover errors, formatting and streams.",
+   "go": "All of these ship with Go."
+  },
+  {
+   "from": 15,
+   "to": 22,
+   "title": "Imports, second half",
+   "note": "`net/http` is the web client, `net/url` picks addresses apart, `sync` provides locks, and `strconv`, `strings`, `time` are the usual helpers."
+  },
+  {
+   "from": 23,
+   "to": 31,
+   "title": "Which ETA are we talking to",
+   "note": "ETA has a **preproduction** system for trials and a **production** system where documents are legally real.",
+   "go": "`type Environment string` makes a named string type, and the constants are its two allowed names."
+  },
+  {
+   "from": 32,
+   "to": 39,
+   "title": "Three base addresses",
+   "note": "An **endpoint** is a server address. There is one for logging in (`Identity`), one for the API, and one for the `Portal`, the website where people view a document.",
+   "go": "A **struct** groups named fields."
+  },
+  {
+   "from": 40,
+   "to": 48,
+   "title": "Preproduction addresses",
+   "note": "A method that answers with the official addresses for an environment, and a second value saying whether the name was recognised.",
+   "go": "`(e Environment)` is the **receiver**: you call `eta.EnvPreprod.Endpoints()`. Returning `(Endpoints, bool)` is the common \"value plus ok\" pattern. `switch e` compares `e` with each case.",
+   "lines": {
+    "48": "`true`: the name is known."
+   }
+  },
+  {
+   "from": 49,
+   "to": 57,
+   "title": "Production addresses, or nothing",
+   "note": "Production has the same three kinds of address without `preprod`. Any other name returns empty endpoints and `false`, so a typo cannot quietly pick a server."
+  },
+  {
+   "from": 58,
+   "to": 68,
+   "title": "Point of sale credentials",
+   "note": "A **POS** (point of sale) is a till or sales device registered for e-receipts, the shop-to-consumer documents. Logging in as one sends extra headers. Empty fields are not sent.",
+   "watch": "The comment says ETA's FAQ calls `ModelFramework` and `PreSharedKey` optional and asks you to leave them empty. This is not confirmed against the real ETA."
+  },
+  {
+   "from": 69,
+   "to": 78,
+   "title": "Options: who you are",
+   "note": "Everything you can configure goes in one struct. `Environment` picks the addresses; `Endpoints` replaces them, for tests. `ClientID` and `ClientSecret` are the credentials ETA issues to your system.",
+   "why": "If you override, you must give both the identity and API addresses, so a test setup can never send half its traffic to the real ETA.",
+   "go": "`*POSCredentials` is a **pointer**, which may be `nil` (nothing). That is how \"no point of sale\" is expressed.",
+   "lines": {
+    "78": "`nil` means an ordinary taxpayer login, typically from an accounting (ERP) system."
+   }
+  },
+  {
+   "from": 79,
+   "to": 87,
+   "title": "Options: the HTTP client and pacing",
+   "note": "You may bring your own `http.Client`. A **redirect** is a server saying \"go to this other address instead\"; the client refuses to follow them unless you decided otherwise. `MinInterval` is the gap between calls (200 ms by default) and `SearchInterval` the gap between document searches (2 s).",
+   "why": "Following a redirect could carry your credentials to another address. Spacing calls keeps you under ETA's limits.",
+   "go": "For both intervals, 0 means \"use the default\" and a negative number means \"no spacing\", because 0 is the value of a field you never set."
+  },
+  {
+   "from": 88,
+   "to": 97,
+   "title": "Options: clock, language, trusted roots",
+   "note": "`Now` lets tests control time. `Language` sets the language of ETA's messages. `RootCAs` replaces the list of **root certificates** (the authorities your program trusts to vouch for a server's identity), needed because preproduction uses a test root.",
+   "why": "Trusting a test authority for production would let an impostor be accepted, so `New` refuses that.",
+   "go": "`func() time.Time` is a field holding a function. Functions are ordinary values in Go.",
+   "lines": {
+    "97": "`x509.CertPool` is a set of certificates."
+   }
+  },
+  {
+   "from": 98,
+   "to": 105,
+   "title": "Options: watching the traffic",
+   "note": "`Observe` is a function you can supply to see each API request and answer, for logging or audit. Secrets and the token are removed first, and the login request is never shown.",
+   "watch": "Response bodies contain personal and tax data. If you log them, protect the log. The function may be called from many goroutines at once, so it must be safe for that."
+  },
+  {
+   "from": 106,
+   "to": 116,
+   "title": "Exchange: what Observe receives",
+   "note": "A record of one request and its answer: method, path, status, ETA's correlation ID (their reference number for the call), how long it took and the body.",
+   "watch": "`Status` 0 means no answer arrived at all. `Body` is `nil` when it could not be read completely."
+  },
+  {
+   "from": 117,
+   "to": 128,
+   "title": "Limits and defaults",
+   "note": "The default gaps, then safety caps: how much of an answer is read (16 MB, 1 MB for a token, 4 KB kept from an error body), the longest wait accepted from the server (7 days), the longest token life believed (24 hours) and how early a token is renewed (5 minutes).",
+   "why": "Limits stop a faulty or hostile server from exhausting memory or parking your program for years.",
+   "go": "`16 << 20` shifts 16 left by 20 bits, which is 16 times 1,048,576: 16 MB. `200 * time.Millisecond` is a duration.",
+   "lines": {
+    "121": "Capitalised, so your code can refer to it."
+   }
+  },
+  {
+   "from": 129,
+   "to": 131,
+   "title": "A named error",
+   "note": "Returned when an answer exceeds what the client reads. Because it is a variable, you can test for it with `errors.Is`."
+  },
+  {
+   "from": 132,
+   "to": 142,
+   "title": "Client: settings",
+   "note": "The client's own copy of the configuration. All fields are private, so outside code can only use the methods.",
+   "watch": "Create one client and reuse it. Each new client has an empty token cache and logs in again."
+  },
+  {
+   "from": 143,
+   "to": 154,
+   "title": "Client: changing state",
+   "note": "`mu` guards the fields below it: the cached token, when to replace it, a token request in progress, the last reserved time slots and the measured clock difference.",
+   "why": "Many goroutines share one client. Without a lock two of them could read and write these at the same moment and corrupt them.",
+   "go": "`sync.Mutex` is a **mutex** (mutual exclusion): a lock only one goroutine can hold at a time, like the single key to a shared room.",
+   "lines": {
+    "151": "Non-nil only while somebody is fetching a token."
+   }
+  },
+  {
+   "from": 155,
+   "to": 157,
+   "title": "Client: the clock difference",
+   "note": "**Skew** is how far ETA's clock differs from yours, and `skewKnown` says whether it has been measured yet.",
+   "why": "A skew of zero and \"never measured\" look the same in a number, so a separate flag tells them apart."
+  },
+  {
+   "from": 158,
+   "to": 165,
+   "title": "tokenFlight: one shared login",
+   "note": "When ten goroutines find no token, only one should log in. The others wait on this record of the request in flight and read its result.",
+   "go": "`chan struct{}` is a **channel** used purely as a signal. Closing it wakes everyone waiting on it. `struct{}` is an empty value taking no space.",
+   "lines": {
+    "164": "Set when the one doing the login was cancelled, so someone else should try."
+   }
+  },
+  {
+   "from": 166,
+   "to": 173,
+   "title": "New: test endpoints",
+   "note": "`New` checks the options and builds the client. If you gave either an identity or an API address, you must give both.",
+   "go": "Returning `(*Client, error)`: on failure the pointer is `nil`.",
+   "lines": {
+    "168": "`o` is a copy of your options."
+   }
+  },
+  {
+   "from": 174,
+   "to": 183,
+   "title": "New: official endpoints",
+   "note": "Without an override, look up the environment's addresses and fail on an unknown name. You may still override just the portal address.",
+   "lines": {
+    "177": "`%q` shows the bad name in quotes."
+   }
+  },
+  {
+   "from": 184,
+   "to": 190,
+   "title": "New: check the addresses",
+   "note": "Each address must be a real `http` or `https` URL with a host and without a `user:password@` part. A trailing slash is removed so that paths can be appended.",
+   "go": "`[]*string{&ep.Identity, &ep.API}` is a list of **pointers** to the two fields, so the loop can change them in place. `*u` reads or writes what the pointer points at.",
+   "watch": "Plain `http` is accepted, which local test servers need. The official addresses are all `https`."
+  },
+  {
+   "from": 191,
+   "to": 198,
+   "title": "New: language",
+   "note": "Empty means English; only `en` and `ar` are accepted.",
+   "go": "An empty `case` body does nothing. It does not fall into the next case."
+  },
+  {
+   "from": 199,
+   "to": 209,
+   "title": "New: the HTTP client",
+   "note": "Start with a client that gives up after 60 seconds, or copy the one you passed. If test roots were given, swap in a **transport** (the part that opens connections) that trusts them.",
+   "why": "Working on a copy means your own `http.Client` is never modified.",
+   "go": "`hc = *o.HTTP` copies the struct the pointer refers to.",
+   "lines": {
+    "205": "A refusal from `trusting` stops construction."
+   }
+  },
+  {
+   "from": 210,
+   "to": 212,
+   "title": "New: no redirects",
+   "note": "Unless you set your own rule, the client stops at a redirect and returns it as the answer, which then becomes an error.",
+   "go": "This assigns an anonymous function; its parameters have no names because they are not used."
+  },
+  {
+   "from": 213,
+   "to": 218,
+   "title": "New: assemble",
+   "note": "Fill the struct and apply the default search gap.",
+   "go": "`&Client{name: value}` creates a struct with named fields and returns a pointer to it."
+  },
+  {
+   "from": 219,
+   "to": 230,
+   "title": "New: copy POS and fill defaults",
+   "note": "The point of sale credentials are copied, then the default call gap and clock are applied.",
+   "why": "Without the copy, changing your struct later would change the running client.",
+   "lines": {
+    "227": "`time.Now` without parentheses is the function itself, not its result."
+   }
+  },
+  {
+   "from": 231,
+   "to": 236,
+   "title": "trusting: is this production?",
+   "note": "Builds the connection settings for test roots. First it decides whether this setup touches production, starting with the environment name.",
+   "lines": {
+    "235": "Ask for production's official addresses; the `ok` result is ignored because the name is a constant."
+   }
+  },
+  {
+   "from": 237,
+   "to": 244,
+   "title": "Also check by address",
+   "note": "Each configured address is compared with each production address. A match by host refuses, even if you never said \"production\".",
+   "why": "Otherwise overriding the endpoints would be a way to trust a test root while talking to the real system."
+  },
+  {
+   "from": 245,
+   "to": 247,
+   "title": "One or the other",
+   "note": "If your HTTP client already has its own transport, the client will not silently replace it."
+  },
+  {
+   "from": 248,
+   "to": 255,
+   "title": "Clone and adjust the standard transport",
+   "note": "Copy Go's default connection settings and set the trusted roots. **TLS** is the encryption under `https`; versions older than 1.2 are refused.",
+   "go": "`http.DefaultTransport.(*http.Transport)` with two results is a **type assertion** that does not crash: `ok` is false if it is some other type."
+  },
+  {
+   "from": 256,
+   "to": 261,
+   "title": "sameHost",
+   "note": "Compares only the host names of two URLs, ignoring case, port and a trailing dot (which means the same machine)."
+  },
+  {
+   "from": 262,
+   "to": 271,
+   "title": "ClockSkew: how far apart the clocks are",
+   "note": "Reports how far ETA's clock is ahead of yours, once any answer has arrived.",
+   "why": "ETA refuses documents dated in the future, so a computer running a few minutes fast needs to know.",
+   "watch": "Expect an error of a second or more: the server's `Date` header has whole seconds and takes time to arrive.",
+   "go": "`defer c.mu.Unlock()` runs the unlock when the function returns, however it returns. The names `(skew time.Duration, ok bool)` document the two results."
+  },
+  {
+   "from": 272,
+   "to": 282,
+   "title": "noteDate: measure from each answer",
+   "note": "Reads the `Date` header of a response and stores the difference from your own clock. An answer without a readable date changes nothing.",
+   "lines": {
+    "278": "`Truncate` drops your fraction of a second, to compare like with like.",
+    "280": "The lock is taken only for the quick write."
+   }
+  },
+  {
+   "from": 283,
+   "to": 289,
+   "title": "observe: prepare the record",
+   "note": "Does nothing when you did not ask to observe. Otherwise it starts an `Exchange`, removing secrets from the path.",
+   "lines": {
+    "289": "`time.Since(started)` is how long ago the request began."
+   }
+  },
+  {
+   "from": 290,
+   "to": 298,
+   "title": "observe: fill and deliver",
+   "note": "Adds status, correlation ID and body when they exist, each passed through `redact` (blank out secrets), then calls your function.",
+   "go": "`string(body)` and `[]byte(...)` convert between bytes and text.",
+   "lines": {
+    "297": "Your function runs on the same goroutine, so a slow one slows the request."
+   }
+  },
+  {
+   "from": 299,
+   "to": 301,
+   "title": "Endpoints in use",
+   "note": "Lets callers, for example the receipt QR code, find the portal address."
+  },
+  {
+   "from": 302,
+   "to": 310,
+   "title": "Token: entry",
+   "note": "Returns a valid access token, logging in if needed. It runs in a loop because a waiter may have to start over.",
+   "go": "A **context** (`ctx`) is passed to anything that may take long. The caller can cancel it or give it a deadline; `ctx.Err()` is non-nil once that happened. `for {` loops until a `return`."
+  },
+  {
+   "from": 311,
+   "to": 316,
+   "title": "Token: use the cached one",
+   "note": "Under the lock: if there is a token and it is not yet due for replacement, hand it out.",
+   "watch": "The lock is released on every path by hand here, because holding it during a network call would freeze everyone."
+  },
+  {
+   "from": 317,
+   "to": 328,
+   "title": "Token: wait for the one in flight",
+   "note": "Someone else is already logging in. Release the lock and wait for either their result or your own context ending. If they were cancelled, loop and try again yourself.",
+   "go": "`select` waits for whichever channel is ready first. `<-ch` receives from a channel; a closed channel is ready immediately.",
+   "lines": {
+    "320": "You stop waiting, but their request continues.",
+    "325": "`continue` starts the loop again."
+   }
+  },
+  {
+   "from": 329,
+   "to": 335,
+   "title": "Token: be the one who logs in",
+   "note": "Register a new flight so others wait on it, unlock, and make the request.",
+   "why": "The flight starts with an error already set, so waiters can never read an empty success if something goes badly wrong.",
+   "go": "`make(chan struct{})` creates the channel."
+  },
+  {
+   "from": 336,
+   "to": 347,
+   "title": "runFlight: publish the result",
+   "note": "The deferred block runs after the request whatever happens: it caches a successful token, clears the flight and closes the channel to wake the waiters.",
+   "why": "If closing were skipped, every waiter would be stuck.",
+   "go": "`defer func() { ... }()` defines a function and schedules it to run on return. It can read `refresh`, which is set later."
+  },
+  {
+   "from": 348,
+   "to": 350,
+   "title": "runFlight: the request itself",
+   "note": "Ask for the token. Mark the flight abandoned if it failed because this caller's context ended, not because ETA said no."
+  },
+  {
+   "from": 351,
+   "to": 360,
+   "title": "requestToken: no credentials, no call",
+   "note": "If the ID or secret is missing, an `APIError` like a refused login is returned without touching the network.",
+   "watch": "The two ways of logging in described in the comment have not been confirmed against the real ETA.",
+   "go": "`&APIError{...}` returns a pointer, which satisfies `error` because `Error` has a pointer receiver.",
+   "lines": {
+    "356": "A zero time, for the unused second result."
+   }
+  },
+  {
+   "from": 361,
+   "to": 367,
+   "title": "The login form",
+   "note": "This is the \"client credentials\" style of OAuth (a common web standard for logging in): the program identifies itself, with no human involved. A taxpayer system asks for the scope `InvoicingAPI`; a point of sale puts its ID and secret into the form instead.",
+   "go": "`url.Values` is a map from a name to a list of values, used to build form data."
+  },
+  {
+   "from": 368,
+   "to": 371,
+   "title": "Build the request",
+   "note": "A POST to `/connect/token` on the identity server.",
+   "lines": {
+    "368": "Attaching `ctx` means cancelling it aborts the request.",
+    "370": "`clean` removes secrets from the error text."
+   }
+  },
+  {
+   "from": 372,
+   "to": 381,
+   "title": "Attach the credentials",
+   "note": "A taxpayer sends ID and secret in a **Basic** authorization header (the pair joined and base64 encoded, which is packaging, not encryption). A point of sale adds four headers about the device, skipping empty ones.",
+   "go": "`map[string]string{...}` is a table of name to value, looped with `range`. Map loop order is random, which does not matter for headers."
+  },
+  {
+   "from": 382,
+   "to": 390,
+   "title": "Send it",
+   "note": "Set the content types, remember when we started, send, and measure the clock from the answer.",
+   "go": "`defer resp.Body.Close()` releases the connection when the function ends. Forgetting it leaks connections.",
+   "lines": {
+    "384": "The token's lifetime is counted from before the request, which errs on the early side."
+   }
+  },
+  {
+   "from": 391,
+   "to": 403,
+   "title": "A refused login",
+   "note": "Read the body with a size cap. For a non-200 status, build an `APIError`, mark it as a token failure, and prefer the identity service's own `error` and `error_description` fields. Those fields are only read when the body arrived whole.",
+   "why": "`ae.Token = true` is what makes `Kind` report an access problem rather than, say, a duplicate.",
+   "go": "`var oe struct{ ... }` declares a one-off struct type right where it is needed.",
+   "lines": {
+    "400": "Even these fields are redacted: a server may echo what you sent.",
+    "393": "`err` is the read error, so `apiError` knows whether to trust the body.",
+    "399": "`json.Unmarshal` fills the struct from JSON bytes; `&oe` lets it write into the variable."
+   }
+  },
+  {
+   "from": 404,
+   "to": 413,
+   "title": "A successful answer",
+   "note": "Now the read error matters. Then decode `access_token` and `expires_in`, and reject an answer without a token.",
+   "lines": {
+    "412": "The message does not include the body, which might hold something secret."
+   }
+  },
+  {
+   "from": 414,
+   "to": 420,
+   "title": "When to renew",
+   "note": "Assume one hour if no lifetime is given, and never believe more than 24 hours. Renew 5 minutes early, or halfway through for tokens shorter than 10 minutes.",
+   "why": "Renewing early avoids a token expiring while a request is on its way. The halfway rule keeps short tokens from being replaced on every call.",
+   "go": "`min` is built in.",
+   "lines": {
+    "416": "The cap is applied in seconds before converting, so a huge number cannot overflow the duration.",
+    "418": "`started.Add(...)` is the moment to fetch a new one."
+   }
+  },
+  {
+   "from": 421,
+   "to": 428,
+   "title": "dropToken: forget the refused one",
+   "note": "Clears the cache only if it still holds the token that was refused.",
+   "why": "A slow request refused with an old token must not throw away the fresh token another goroutine just obtained."
+  },
+  {
+   "from": 429,
+   "to": 433,
+   "title": "What Do promises",
+   "note": "`Do` is the method the other packages use. The path is added to the API address, the body is sent byte for byte, a successful non-empty answer is decoded into `out`, a 401 is retried once, and other failures come back as `*APIError`.",
+   "why": "Sending the body untouched matters: documents are signed and fingerprinted over exact content."
+  },
+  {
+   "from": 434,
+   "to": 445,
+   "title": "Do: send, then decode",
+   "note": "It calls `DoRaw` asking for JSON and decodes the result if you want one.",
+   "go": "`out any` accepts a value of any type; pass a pointer so it can be filled.",
+   "lines": {
+    "439": "`TrimSpace` so that a blank answer is not treated as broken JSON."
+   }
+  },
+  {
+   "from": 446,
+   "to": 452,
+   "title": "DoRaw: undecoded answers",
+   "note": "For answers that are not JSON, such as a PDF. It first insists that the path starts with `/`.",
+   "why": "The path is glued onto the server address. `@evil.example/x` would turn the real host into a user name and send your token elsewhere."
+  },
+  {
+   "from": 453,
+   "to": 460,
+   "title": "Wait your turn, get a token",
+   "note": "A loop so that one retry is possible. Each attempt waits for a call slot and then fetches a token.",
+   "go": "`for attempt := 0; ; attempt++` has no end condition; `return` or `continue` decide."
+  },
+  {
+   "from": 461,
+   "to": 468,
+   "title": "Build the request",
+   "note": "A fresh reader over the body is made for every attempt, because the previous one has been used up.",
+   "go": "`var rd io.Reader` starts as `nil`, meaning no body. `io.Reader` is the interface \"something you can read from\"."
+  },
+  {
+   "from": 469,
+   "to": 474,
+   "title": "Headers",
+   "note": "`Authorization: Bearer <token>` presents the pass. The rest say what you accept, in which language, and that the body is JSON."
+  },
+  {
+   "from": 475,
+   "to": 480,
+   "title": "Send",
+   "note": "If no answer arrives at all, report it to the observer with status 0 and return.",
+   "watch": "A network error does not tell you whether ETA received the request. The queue package is built around that doubt.",
+   "go": "`fmt.Errorf` with `%w` wraps the underlying error so callers can test for, say, a cancelled context."
+  },
+  {
+   "from": 481,
+   "to": 488,
+   "title": "Read the answer",
+   "note": "Note the server's time, read the body up to the cap, close it, and tell the observer. A partially read body is withheld from the observer.",
+   "why": "A body cut in the middle could end in half a secret, which the redaction would not recognise.",
+   "lines": {
+    "483": "Closed right away, not deferred, because this is inside a loop."
+   }
+  },
+  {
+   "from": 489,
+   "to": 492,
+   "title": "One retry on 401",
+   "note": "401 means the token was not accepted. Drop it, loop once more and log in again. A second 401 is returned."
+  },
+  {
+   "from": 493,
+   "to": 501,
+   "title": "Result",
+   "note": "Anything outside 200 to 299 becomes an `APIError`. A success that could not be fully read is still an error.",
+   "lines": {
+    "494": "`apiError` also removes secrets from what it keeps, and drops the body if reading it failed."
+   }
+  },
+  {
+   "from": 502,
+   "to": 510,
+   "title": "readCapped",
+   "note": "Reads at most one byte more than the limit. If that extra byte arrives, the answer was too long.",
+   "why": "Reading exactly the limit could not tell a full-size answer from a cut one.",
+   "go": "`io.LimitReader` wraps a reader so it stops after a number of bytes; `io.ReadAll` reads to the end.",
+   "lines": {
+    "507": "Return what fits, together with the named error."
+   }
+  },
+  {
+   "from": 511,
+   "to": 515,
+   "title": "throttle: space ordinary calls",
+   "note": "**Throttling** means deliberately slowing yourself down. This uses the general call slot.",
+   "lines": {
+    "514": "`&c.slot` passes the address, so `wait` can update it."
+   }
+  },
+  {
+   "from": 516,
+   "to": 523,
+   "title": "WaitSearch: a separate, slower queue",
+   "note": "Document searches have their own slot with a longer gap. The search functions in other packages call this before searching."
+  },
+  {
+   "from": 524,
+   "to": 531,
+   "title": "wait: quick exits",
+   "note": "Stop if the context is already over, and do nothing when spacing is disabled.",
+   "watch": "It uses the real clock, not `Options.Now`, because it really does sleep."
+  },
+  {
+   "from": 532,
+   "to": 539,
+   "title": "Reserve the next slot",
+   "note": "Under the lock, your start time is now, or one gap after the previous reservation, whichever is later. You write it down and unlock.",
+   "why": "It works like taking a numbered ticket: each caller books a later time, so several waiting goroutines do not all wake together.",
+   "lines": {
+    "535": "`IsZero` means nobody has called yet."
+   }
+  },
+  {
+   "from": 540,
+   "to": 543,
+   "title": "Already due?",
+   "note": "No need to sleep if the slot is now."
+  },
+  {
+   "from": 544,
+   "to": 557,
+   "title": "Sleep, or give up",
+   "note": "Wait for the timer or for cancellation. A cancelled caller hands the slot back, but only if nobody booked after it.",
+   "go": "`time.NewTimer` returns a timer whose channel `C` fires once. `defer t.Stop()` cleans it up.",
+   "lines": {
+    "551": "`Equal` compares two times. If the slot changed, someone queued behind and must keep their place."
+   }
+  },
+  {
+   "from": 558,
+   "to": 567,
+   "title": "redact: the list of secrets",
+   "note": "**Redacting** means blanking out. The list holds the token, the secret, the secret as it looks inside a URL, the Basic header form, and the POS pre-shared key.",
+   "why": "Error text ends up in logs, and a server or library may repeat what you sent."
+  },
+  {
+   "from": 568,
+   "to": 576,
+   "title": "Replace each one",
+   "note": "Every occurrence becomes `[redacted]`. Values shorter than 4 characters are skipped, since replacing them would mangle ordinary words."
+  },
+  {
+   "from": 577,
+   "to": 584,
+   "title": "clean: scrub an error",
+   "note": "If an error's text contains a secret, replace it with a new error holding the scrubbed text; otherwise keep the original.",
+   "why": "Keeping the original when possible preserves `errors.Is` checks, such as for a cancelled context."
+  },
+  {
+   "from": 585,
+   "to": 593,
+   "title": "apiError: start the record",
+   "note": "Status, how long to wait (`Retry-After`) and the correlation ID. These come from the response headers, so they are kept even when the body is lost. If the body could not be read whole, none of it is kept and the message says so.",
+   "why": "A body cut in the middle could end in half a secret. Redaction looks for the whole secret, so it would miss the half.",
+   "lines": {
+    "590": "The body is used only if reading it succeeded."
+   }
+  },
+  {
+   "from": 594,
+   "to": 605,
+   "title": "Find ETA's error object",
+   "note": "The answer may wrap the error as `{\"error\": {...}}` or give the fields at the top level. Both are tried.",
+   "why": "The code accepts both shapes, so a variation does not leave you with an empty error.",
+   "lines": {
+    "595": "A pointer, so that a missing `error` field stays `nil`."
+   }
+  },
+  {
+   "from": 606,
+   "to": 615,
+   "title": "Scrub everything, then truncate",
+   "note": "Every text field, including nested details, goes through redaction. The body is redacted first and only then cut to 4 KB.",
+   "why": "Cutting first could slice a secret in half and leave an unrecognisable piece behind.",
+   "lines": {
+    "606": "A small closure that remembers the token, so it can be handed around.",
+    "611": "`ToValidUTF8` removes a letter split by the cut."
+   }
+  },
+  {
+   "from": 616,
+   "to": 623,
+   "title": "mapDetail: apply to the whole tree",
+   "note": "Runs a function over one error object and, recursively, over its details.",
+   "go": "`f func(string) string` is a function passed as a parameter. **Recursion** is a function calling itself.",
+   "lines": {
+    "620": "Assign to `d.Details[i]`: a loop variable would only be a copy."
+   }
+  },
+  {
+   "from": 624,
+   "to": 631,
+   "title": "retryAfter: what the header means",
+   "note": "`Retry-After` is the server saying how long to wait. It can be a number of seconds or a date. Missing means 0."
+  },
+  {
+   "from": 632,
+   "to": 637,
+   "title": "As seconds",
+   "note": "Negative or zero counts as no wait, and the number is capped at 7 days.",
+   "go": "`strconv.ParseInt(h, 10, 64)` reads a base-10, 64-bit integer.",
+   "lines": {
+    "636": "Capping before multiplying avoids overflow."
+   }
+  },
+  {
+   "from": 638,
+   "to": 642,
+   "title": "As a date",
+   "note": "Otherwise read an HTTP date and take the time remaining, kept between 0 and 7 days. Anything unreadable gives 0.",
+   "lines": {
+    "639": "`t.Sub(now)` is the duration from `now` to `t`."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Twenty goroutines ask for a token at once on a fresh client. How many login requests are made, if all goes well?",
+   "options": [
+    "20",
+    "1",
+    "2",
+    "None until one of them calls Do"
+   ],
+   "answer": 1,
+   "why": "The first creates a flight and the others wait on its channel."
+  },
+  {
+   "q": "An API call gets status 401. What happens?",
+   "options": [
+    "It is returned immediately",
+    "It retries until it succeeds",
+    "The token used is dropped and the call is tried once more",
+    "The client is rebuilt"
+   ],
+   "answer": 2,
+   "why": "`attempt == 0` allows exactly one retry after `dropToken`."
+  },
+  {
+   "q": "Why does `New` refuse `RootCAs` with production addresses?",
+   "options": [
+    "Production does not use https",
+    "A test root must not be able to vouch for the real system",
+    "Production has no certificate",
+    "It would slow down requests"
+   ],
+   "answer": 1,
+   "why": "Trusting a test authority there would weaken the check of who you are talking to."
+  }
+ ],
+ "try": "Run the tests that use local fake servers, including the shared login and secret scrubbing ones: `go test -run 'Token|Secrets|Throttle' -v .`"
+}

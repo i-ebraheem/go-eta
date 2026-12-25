@@ -1,0 +1,24 @@
+{
+ "path": "codes/lists/data/TaxSubtypes.json",
+ "title": "The subtypes of every tax",
+ "summary": "A JSON array of 56 objects with `Code`, `Desc_en`, `Desc_ar` and `TaxtypeReference`, the tax type the subtype belongs to. On a document you name both the type and the subtype.",
+ "before": [
+  "The tax types T1 to T20 are in `TaxTypes.json` and `NonTaxableTaxTypes.json`."
+ ],
+ "segments": [
+  {"from": 1, "to": 61, "title": "VAT subtypes V001 to V010 (T1)",
+   "note": "Each says why or how value added tax applies: V001 export, V002 export to free areas, V003 exempt good or service, V004 not taxable, V005 to V008 various exemptions (diplomats, defence, agreements, special cases), V009 general goods, V010 other rates. The `taxrules` package uses V001, V002, V003 and V009."},
+  {"from": 62, "to": 73, "title": "Table tax: Tbl01 (T2) and Tbl02 (T3)",
+   "note": "One subtype for the percentage form and one for the fixed amount."},
+  {"from": 74, "to": 169, "title": "Withholding tax W001 to W016 (T4)",
+   "note": "The kind of payment being withheld from: contracting, supplies, purchases, services, payments by transport cooperatives, commissions and brokerage, certain discounts and grants, export support, professional fees, hospitals collecting from doctors, royalties, customs clearance, exemption, advance payments and so on.",
+   "watch": "Several names are glued together or misspelled (`Sumspaid`, `Purachases`) and a few end in a space. They are ETA's text, kept as is."},
+  {"from": 170, "to": 253, "title": "T5 to T12",
+   "note": "Stamp duty (T5, T6, one each), then pairs of rate and amount subtypes for entertainment (T7), resource development (T8), service charges (T9), municipality fees (T10), medical insurance (T11) and other fees (T12)."},
+  {"from": 254, "to": 338, "title": "Non-taxable T13 to T20",
+   "note": "The same pattern repeats for the non-taxable family: stamp duty, then rate and amount pairs ending with other fees (`OF03`, `OF04`) under T20.",
+   "watch": "The two families have similar names but different codes: `ST01` belongs to T5 and `ST03` to T13. Pick by the tax type, not by the name."}
+ ],
+ "quiz": [],
+ "try": "Count subtypes per tax type: `python3 -I -c 'import json,sys,collections; print(collections.Counter(x[\"TaxtypeReference\"] for x in json.load(open(sys.argv[1], encoding=\"utf-8\"))))' codes/lists/data/TaxSubtypes.json`"
+}

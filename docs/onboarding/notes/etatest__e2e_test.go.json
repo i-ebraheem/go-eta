@@ -1,0 +1,144 @@
+{
+ "path": "etatest/e2e_test.go",
+ "title": "The whole journey, and the ways it goes wrong",
+ "summary": "**End to end** tests: documents travel from a stored row through the queue and the real transports to the fake ETA and back. They run the same troubles (lost answers, duplicates, outages, refusals) for invoices and receipts, then with two processes sharing one table.",
+ "before": [
+  "A **row** has a status: `pending` (to send), `submitted`, then `valid`, `invalid` or `rejected`.",
+  "`queue.Runner` makes one pass at a time: send what is due, then poll (ask about what was sent).",
+  "A **transport** is the code that speaks ETA's addresses for one kind of document."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 18,
+   "title": "Imports",
+   "note": "The package is `etatest_test`, so these tests use `etatest` only through what it exports, like any outside user.",
+   "go": "A `_test` suffix on the package name is allowed in test files for exactly this."
+  },
+  {
+   "from": 19,
+   "to": 37,
+   "title": "A store made of a list",
+   "note": "Rows in memory, plus the latest errors per row ID. An ID is the row's position in the list. `list` returns copies of rows whose status passes a test.",
+   "go": "`ok func(queue.Status) bool` is a function passed as a parameter."
+  },
+  {
+   "from": 38,
+   "to": 61,
+   "title": "Due, ToPoll, Save",
+   "note": "The three methods `queue.Store` requires. `Save` follows the rule for real stores: status, attempts, retry time and errors always; body and IDs only when non-empty.",
+   "watch": "`Due` ignores retry times. The tests move the runner's clock far enough forward that everything is due anyway."
+  },
+  {
+   "from": 62,
+   "to": 76,
+   "title": "Describing a kind of document",
+   "note": "So the same scenarios can run twice, `kind` bundles what differs: whether order matters, how to make a transport, how to make three documents, and which status a late refusal gives."
+  },
+  {
+   "from": 77,
+   "to": 96,
+   "title": "Three invoices",
+   "note": "Builds invoices numbered N0 to N2 and turns each into bytes.",
+   "why": "Version 0.9 needs no signature, so no certificate is involved here."
+  },
+  {
+   "from": 97,
+   "to": 129,
+   "title": "Three chained receipts",
+   "note": "A sale, a return of it, and a return without a reference. Each names the previous one's uuid. The sale also has a **contractor** share (someone such as an insurer paying part), so the uuid check covers that shape too.",
+   "lines": {
+    "106": "The description contains `&` and `<`, characters JSON tools like to rewrite.",
+    "122": "The chain."
+   }
+  },
+  {
+   "from": 130,
+   "to": 166,
+   "title": "The harness",
+   "note": "A **harness** is the scaffolding around a test. `run` moves the pretend clock 2 hours forward and makes one pass. `expect` compares all row statuses. `sent` counts how often a document's bytes appear in the submissions the fake processed.",
+   "why": "Retry waits never exceed two hours here, so no test has to sleep.",
+   "go": "`...queue.Status` accepts any number of statuses. `slices.Equal` compares two lists."
+  },
+  {
+   "from": 167,
+   "to": 192,
+   "title": "Scenarios: normal and lost answer",
+   "note": "`normal`: one pass sends, the next finds everything valid. `lost response`: the fake takes the documents but the answer vanishes, so rows stay pending; the next pass looks them up and finds them valid without sending again.",
+   "go": "A map from name to function holds the scenarios. `p`, `s`, `v`, `x` are short local constants.",
+   "lines": {
+    "176": "Each kind: name, ordered, transport, documents, status of a late refusal."
+   }
+  },
+  {
+   "from": 193,
+   "to": 216,
+   "title": "Scenarios: duplicate and one bad document",
+   "note": "`duplicate`: the lookup comes too early (nothing indexed yet), so the same bytes go out again and ETA answers 422. The rows stay pending with a duplicate code, and succeed once the lookup works.\n\n`one bad document`: N1 is refused and becomes invalid; its neighbours go through."
+  },
+  {
+   "from": 217,
+   "to": 240,
+   "title": "Scenarios: outage and late refusal",
+   "note": "`outage`: three passes while ETA is down change nothing; after recovery everything completes. `refused after acceptance`: the middle document is later reported rejected (invoice) or invalid (receipt), and for receipts the error details in both languages must be stored.",
+   "lines": {
+    "231": "Turns the status word's first letter into a capital, as the fake reports statuses."
+   }
+  },
+  {
+   "from": 241,
+   "to": 273,
+   "title": "Run every scenario for every kind",
+   "note": "Each combination gets a fresh fake, client, rows and runner. Negative intervals switch off the client's and runner's deliberate pauses between calls.\n\nThe final checks matter most: stored bytes never changed, each document was processed exactly once, and no signature failed.",
+   "go": "`t.Run` names each subtest, for example `invoice/lost_response`. `Now` is a function, so the test controls the runner's clock.",
+   "lines": {
+    "262": "The central promise: the bytes stored are the bytes sent, once."
+   }
+  },
+  {
+   "from": 274,
+   "to": 293,
+   "title": "A store that several processes can share",
+   "note": "`claimStore` reuses the simple store and adds a lock plus, per row, who has claimed it and until when. A **claim** is a temporary reservation.",
+   "go": "`store` without a field name is **embedded**: its methods come along, and the ones written here take their place."
+  },
+  {
+   "from": 294,
+   "to": 328,
+   "title": "Claim, Release, Save",
+   "note": "`Claim` succeeds only for a pending row that nobody else holds. `Release` gives back your own claim. `Save` with an owner refuses if the claim is no longer yours, keeps it until `ClaimUntil`, and drops it when that is zero.",
+   "why": "This is the smallest working example of the rules a real database must follow, where each of these would be one atomic (indivisible) statement."
+  },
+  {
+   "from": 329,
+   "to": 356,
+   "title": "Two processes, one table",
+   "note": "Each runner gets its own client, like a separate program, but they share the store. `ahead` shifts a runner's clock into the future.",
+   "go": "`runner := func(...) *queue.Runner {...}` is a factory: each call returns a new one."
+  },
+  {
+   "from": 357,
+   "to": 389,
+   "title": "Race them and check",
+   "note": "Two runners start together, and the first submission the fake processes loses its answer. Two more run two hours later, then one more four hours later. Every document must end valid, processed exactly once, with no claim left behind.",
+   "go": "`sync.WaitGroup` waits for goroutines (lightweight threads); `wg.Go` starts one and counts it. Running with `go test -race` would also look for unsafe shared access.",
+   "lines": {
+    "375": "The fake's fields are read under its lock."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "In the lost response scenario, why is each document still processed only once?",
+   "options": [
+    "The fake ignores repeats silently",
+    "The runner looks up a row that may have arrived before sending it again",
+    "The rows are deleted",
+    "The client never retries"
+   ],
+   "answer": 1,
+   "why": "The attempt is recorded before sending, so the next pass asks ETA first."
+  }
+ ],
+ "try": "Watch one scenario: `go test ./etatest -run 'TestEndToEnd/invoice/lost_response' -v`"
+}

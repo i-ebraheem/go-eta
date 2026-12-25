@@ -1,0 +1,124 @@
+<!-- {"id":"testing","title":"Testing, and what it proves","minutes":12,"line":"tools"} -->
+<section class="chapter" id="ch-testing" data-line="tools">
+<h1>Testing, and what it proves</h1>
+<p class="lede">The tests are thorough about this code. They cannot tell you how the real ETA behaves. Know the difference before you promise anybody anything.</p>
+
+<h2>A fake ETA on your own machine</h2>
+<p><a class="src" href="#/read/etatest/fake.go?L=1">etatest</a> is a real HTTP server that runs inside the test process. Your <code>Client</code> is pointed at it instead of ETA. A <button type="button" class="term" data-term="fake">fake</button> is a simplified stand-in that behaves enough like the real thing to test against.</p>
+<figure class="diagram">
+<svg viewBox="0 0 340 130" role="img" aria-label="Your test uses the real client, which talks HTTP to the fake server in the same process">
+<rect x="4" y="4" width="332" height="122" rx="14" fill="none" stroke="var(--rule)" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="170" y="22" text-anchor="middle" class="dim">one test process, no internet</text>
+<path d="M60 66H280" stroke="var(--line)" stroke-width="9" stroke-linecap="round"/>
+<circle cx="60" cy="66" r="18" fill="var(--surface)" stroke="var(--line)" stroke-width="6"/><circle cx="170" cy="66" r="18" fill="var(--surface)" stroke="var(--line)" stroke-width="6"/><circle cx="280" cy="66" r="18" fill="var(--surface)" stroke="var(--line)" stroke-width="6"/>
+<text x="60" y="108" text-anchor="middle">your test</text><text x="170" y="108" text-anchor="middle">real Client</text><text x="280" y="108" text-anchor="middle">fake ETA</text>
+</svg>
+</figure>
+<p>It checks what a real server would refuse early: the credentials, the bearer token, every invoice's signature against its canonical text, every receipt's uuid. It also misbehaves on request:</p>
+<table class="plain names">
+<tr><th>Switch</th><th>Effect</th></tr>
+<tr><td><code>Down</code></td><td>every API call answers 503</td></tr>
+<tr><td><code>FailNext</code></td><td>the next API call returns the status you choose</td></tr>
+<tr><td><code>LoseResponse</code></td><td>takes the next submission, then drops the connection</td></tr>
+<tr><td><code>Unindexed</code></td><td>accepted documents are not findable yet</td></tr>
+<tr><td><code>Reject</code></td><td>refuses chosen documents</td></tr>
+<tr><td><code>RevokeTokens()</code></td><td>the token stops working (401)</td></tr>
+</table>
+<figure class="snip"><figcaption><a class="src" href="#/read/etatest/e2e_test.go?L=186">etatest/e2e_test.go, lines 186 to 191</a></figcaption><pre class="code" data-src="etatest/e2e_test.go" data-from="186" data-to="191" tabindex="0"><code>		"lost response": func(h *harness, _ kind) {
+			h.srv.LoseResponse = true
+			h.run()
+			h.expect(p, p, p)
+			h.run()
+			h.expect(v, v, v)</code></pre></figure>
+<p>That is one scenario of <a class="src" href="#/read/etatest/e2e_test.go?L=168">etatest/e2e_test.go:168</a>, run for invoices and for receipts. It reads: lose the answer, rows stay pending, next pass finds them valid.</p>
+
+<h2>Proven, and not proven</h2>
+<div class="grid2">
+<div class="panel proof" style="--c:var(--good)"><h3>Shown by tests here</h3><ul>
+<li>the canonical text of the SDK's sample invoice matches, byte for byte</li>
+<li>the signature on the SDK's signed sample verifies over that text</li>
+<li>signatures we make pass OpenSSL, when it is installed</li>
+<li>the queue's behaviour under lost answers, outages, duplicates and two runners</li>
+<li>a receipt-only program links no signing code</li>
+<li>the README's Go snippets are copies of compiled examples</li>
+</ul></div>
+<div class="panel proof" style="--c:var(--bad)"><h3>Not proven against the real ETA</h3><ul>
+<li>anything at all: nothing has been run against preprod or production</li>
+<li>the receipt uuid algorithm: ETA's sample uuid could not be reproduced</li>
+<li>token requests and point-of-sale headers</li>
+<li>how document search matches, indexes and ends</li>
+<li>response shapes of receipt, code and document type calls</li>
+<li>statuses while a cancellation can still be declined</li>
+<li>the Windows token signer: compile-checked only</li>
+</ul></div>
+</div>
+<p>The full list is in the README, <a class="src" href="#/read/README.md?L=358">What is unconfirmed</a>. A passing test against the fake means the code agrees with our reading of the SDK. It does not mean ETA agrees.</p>
+
+<h2>Run everything</h2>
+<p>From the repository's root. The first line is all you need day to day; the rest is what <a class="src" href="#/read/.github/workflows/ci.yml?L=10">CI</a> (the automatic check on every push) runs too.</p>
+<pre class="code" tabindex="0"><code>go test ./...
+
+gofmt -l .                                  # prints nothing when tidy
+go vet ./...
+go test -race ./...                         # needs a C compiler
+GOOS=windows go vet ./...
+CGO_ENABLED=0 GOOS=linux go build ./...
+CGO_ENABLED=0 GOOS=windows go build ./...</code></pre>
+<dl class="kv">
+<dt>-race</dt><dd>watches for two goroutines touching the same data without a lock.</dd>
+<dt>-run Name</dt><dd>only the tests whose names match. Add <code>-v</code> to see each one.</dd>
+<dt>-short</dt><dd>skips the slow build of generated modules.</dd>
+<dt>-cover</dt><dd>shows how much of each package the tests reach. Reached is not the same as correct.</dd>
+</dl>
+<p class="note">The module asks for Go 1.26 (<a class="src" href="#/read/go.mod?L=3">go.mod:3</a>). An older installed Go fetches that version by itself the first time, which needs a network once.</p>
+</section>
+<style>
+#ch-testing a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-testing figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-testing figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-testing figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-testing .diagram svg{width:100%;overflow:visible}
+#ch-testing .diagram svg text{fill:var(--ink)}
+#ch-testing .diagram svg .dim{fill:var(--ink-2)}
+#ch-testing .diagram svg .mono{font-family:var(--font-mono)}
+#ch-testing .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-testing .row.tight{margin:0}
+#ch-testing .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-testing .note{font-size:.9rem;color:var(--ink-2)}
+#ch-testing .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-testing details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-testing summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-testing details[open]>summary{margin-bottom:10px}
+
+#ch-testing table.names td:first-child{white-space:nowrap}
+#ch-testing .diagram svg{max-width:520px}
+#ch-testing svg text{font-size:13px}
+#ch-testing .proof{border-top:8px solid var(--c)}
+#ch-testing .proof ul{padding-left:1.1em}
+</style>
+<script>
+(()=>{
+const ID = 'testing';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+function init() {}
+})();
+</script>

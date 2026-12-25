@@ -1,0 +1,176 @@
+<!-- {"id":"claims","title":"Two processes, one row","minutes":12,"line":"queue"} -->
+<section class="chapter" id="ch-claims" data-line="queue">
+<h1>Two processes, one row</h1>
+<p class="lede">Run your application on two machines and both will find the same pending row. A claim is a note on the row saying "mine until this time".</p>
+
+<h2>The optional interface</h2>
+<p>A store that also has <code>Claim</code> and <code>Release</code> is a <a class="src" href="#/read/queue/queue.go?L=147">Claimer</a>. A <button type="button" class="term" data-term="claim">claim</button> has an <b>owner</b> (a random name, new for every pass) and an <b>expiry time</b> (<code>ClaimFor</code>, 10 minutes by default). Claiming must be <b>atomic</b>: of two processes asking at once, one and only one gets yes. In SQL that is a single <code>UPDATE ... WHERE</code> (<a class="src" href="#/read/queue/example_test.go?L=81">queue/example_test.go:81</a>).</p>
+<p>A <code>Runner</code> has a <button type="button" class="term" data-term="mutex">mutex</button> too, but that only keeps <em>its own</em> passes apart. It cannot see another process.</p>
+
+<h2>Play both processes</h2>
+<figure class="diagram">
+<div class="row" role="group" aria-label="Scenario">
+<button type="button" class="btn ghost small" data-sc="none">Without claims</button>
+<button type="button" class="btn ghost small" data-sc="with">With claims</button>
+<button type="button" class="btn ghost small" data-sc="crash">A crashes after sending</button>
+</div>
+<div class="row"><button type="button" class="btn small" data-a="next">Next step</button><button type="button" class="btn ghost small" data-a="prev">Back</button><span class="note" data-o="count"></span></div>
+<div class="scene">
+<div class="proc" data-p="A"><b>Process A</b><p></p></div>
+<div class="table"><b>The row</b><dl></dl><p class="eta"></p></div>
+<div class="proc" data-p="B"><b>Process B</b><p></p></div>
+</div>
+<p class="say" aria-live="polite"></p>
+</figure>
+
+<h2>After a crash</h2>
+<p>A process that dies cannot release anything. Its claim simply runs out. Slide the time and see what another process is allowed to do.</p>
+<figure class="diagram">
+<label class="field">Minutes since A sent and died: <span data-o="mv"></span><input type="range" min="0" max="15" step="1" value="3" data-in="min"></label>
+<svg viewBox="0 0 340 74" role="img" aria-label="Timeline of the claim, ten minutes long">
+<path d="M20 30H220" stroke="var(--line)" stroke-width="14" stroke-linecap="round"/>
+<path d="M220 30H320" stroke="var(--rule)" stroke-width="8" stroke-linecap="round"/>
+<text x="120" y="12" text-anchor="middle">claim is live</text><text x="272" y="12" text-anchor="middle" class="dim">expired</text>
+<text x="20" y="64" text-anchor="middle">0</text><text x="220" y="64" text-anchor="middle">10</text><text x="320" y="64" text-anchor="middle">15</text>
+<circle data-el="dot" cx="80" cy="30" r="10" fill="var(--surface)" stroke="var(--ink)" stroke-width="5"/>
+</svg>
+<p class="say" data-o="what" aria-live="polite"></p>
+</figure>
+<p>The wait is the point. A send that was interrupted may still be on its way into ETA's search index. If the claim were released at once, another process could look the document up too early, hear "not found", and send it again. For the same reason a pass that made a request but could not save the outcome <b>keeps</b> its claim (<a class="src" href="#/read/queue/runner.go?L=206">queue/runner.go:206</a>).</p>
+<p>Keep <code>ClaimFor</code> well above your longest HTTP request, and let all processes use one clock. The claim is renewed just before sending, by the same save that counts the attempt:</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/runner.go?L=689">queue/runner.go, lines 689 to 703</a></figcaption><pre class="code" data-src="queue/runner.go" data-from="689" data-to="703" tabindex="0"><code>	for _, it := range batch {
+		err := p.save(it, Update{Status: Pending, Attempts: it.Attempts + 1, Body: it.Body, ClaimUntil: p.until()})
+		if lost(err) {
+			if stop = r.Ordered; stop {
+				break
+			}
+			continue
+		}
+		if err != nil {
+			return outcome{}, err
+		}
+		kept = append(kept, it)
+		it.Attempts++
+		sent = append(sent, it)
+	}</code></pre></figure>
+<p>A <code>Save</code> that carries an owner writes only if the claim is still that owner's, and otherwise returns <a class="src" href="#/read/queue/queue.go?L=137">ErrClaimLost</a>. That stops a slow process from overwriting the work of the one that took over.</p>
+<div class="callout"><p>Deleting a queued row yourself is safe only if it is <code>pending</code>, unclaimed and <code>Attempts</code> is 0. Anything else may already be at ETA.</p></div>
+</section>
+<style>
+#ch-claims a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-claims figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-claims figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-claims figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-claims .diagram svg{width:100%;overflow:visible}
+#ch-claims .diagram svg text{fill:var(--ink)}
+#ch-claims .diagram svg .dim{fill:var(--ink-2)}
+#ch-claims .diagram svg .mono{font-family:var(--font-mono)}
+#ch-claims .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-claims .row.tight{margin:0}
+#ch-claims .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-claims .note{font-size:.9rem;color:var(--ink-2)}
+#ch-claims .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-claims details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-claims summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-claims details[open]>summary{margin-bottom:10px}
+
+#ch-claims .scene{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:10px}
+#ch-claims .proc,#ch-claims .table{border:3px solid var(--rule);border-radius:var(--r);padding:10px;min-width:0;font-size:.9rem}
+#ch-claims .proc p{margin:6px 0 0;min-height:4.6em}
+#ch-claims .proc.act{border-color:var(--line);background:var(--line-soft)}
+#ch-claims .proc.dead{border-color:var(--bad);border-style:dashed}
+#ch-claims .table{background:var(--surface-2);border-color:var(--ink)}
+#ch-claims .table dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:0 8px;margin:6px 0;font:.8rem var(--font-mono)}
+#ch-claims .table dd{margin:0;overflow-wrap:anywhere}
+#ch-claims .table .eta{margin:0;font-weight:750}
+#ch-claims .say{min-height:3.2em;margin:0}
+#ch-claims .diagram svg{max-width:520px}
+#ch-claims svg text{font-size:12px}
+</style>
+<script>
+(()=>{
+const ID = 'claims';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+/* each step: actor, what A says, what B says, row [status, attempts, claim], sends that reached ETA, explanation */
+const SC = {
+  none: [
+    ['', 'idle', 'idle', ['pending', 0, '-'], 0, 'One pending row, two processes on a timer.'],
+    ['AB', 'Due: got the row', 'Due: got the row', ['pending', 0, '-'], 0, 'Both load it. Nothing marks it as taken.'],
+    ['AB', 'saves Attempts 1', 'saves Attempts 1', ['pending', 1, '-'], 0, 'Each counts its own first attempt. Attempts was 0 in both copies, so neither looks anything up.'],
+    ['AB', 'sends', 'sends', ['pending', 1, '-'], 2, 'The same document goes to ETA twice.'],
+    ['A', 'accepted: saves submitted', 'waiting', ['submitted', 1, '-'], 2, 'Suppose ETA accepts the first.'],
+    ['B', 'done', '422 duplicate: saves pending', ['pending', 1, '-'], 2, 'And answers the second as a duplicate, as the fake server does for identical bytes. B writes its own stale view over A\'s result. What the real ETA would answer is not known.'],
+  ],
+  with: [
+    ['', 'idle', 'idle', ['pending', 0, '-'], 0, 'The same row, with a Claimer store.'],
+    ['AB', 'Due: got the row', 'Due: got the row', ['pending', 0, '-'], 0, 'Both may load it. Loading is not taking.'],
+    ['A', 'Claim: yes', 'idle', ['pending', 0, 'A until 10:00'], 0, 'A claims first. The update is atomic.'],
+    ['B', 'holds the claim', 'Claim: no. skips it', ['pending', 0, 'A until 10:00'], 0, 'B does not get the row and moves on. In Ordered mode it stops here, so nothing overtakes.'],
+    ['A', 'saves Attempts 1, renews claim, sends', 'gone', ['pending', 1, 'A until 10:00'], 1, 'The attempt is saved before the send.'],
+    ['A', 'saves submitted, claim ends', 'gone', ['submitted', 1, '-'], 1, 'One send. A save without ClaimUntil releases the claim.'],
+  ],
+  crash: [
+    ['A', 'Claim: yes', 'idle', ['pending', 0, 'A until 10:00'], 0, 'A takes the row.'],
+    ['A', 'saves Attempts 1, sends', 'idle', ['pending', 1, 'A until 10:00'], 1, 'ETA receives the document.'],
+    ['', 'crashed', 'idle', ['pending', 1, 'A until 10:00'], 1, 'A dies before it can save the answer.'],
+    ['B', 'crashed', 'minute 2: Claim: no', ['pending', 1, 'A until 10:00'], 1, 'The claim is still live, so B leaves the row alone.'],
+    ['B', 'crashed', 'minute 11: Claim: yes', ['pending', 1, 'B until 21:00'], 1, 'The claim has run out. B gets the row as it is now, with Attempts 1.'],
+    ['B', 'crashed', 'looks it up first', ['submitted', 1, '-'], 1, 'Attempts is above zero, so B asks before sending. ETA has it (if indexed): the row becomes submitted. Still one send.'],
+  ],
+};
+function init() {
+  const tabs = $$('[data-sc]'), say = $('.say');
+  let steps = SC.none, at = 0;
+  const draw = () => {
+    const [actor, a, b, row, sends, why] = steps[at];
+    [['A', a], ['B', b]].forEach(([p, t]) => {
+      const box = $(`[data-p=${p}]`);
+      box.classList.toggle('act', actor.includes(p));
+      box.classList.toggle('dead', t === 'crashed');
+      box.querySelector('p').textContent = t;
+    });
+    $('.table dl').innerHTML = `<dt>status</dt><dd>${row[0]}</dd><dt>Attempts</dt><dd>${row[1]}</dd><dt>claim</dt><dd>${row[2]}</dd>`;
+    $('.eta').textContent = `Sends that reached ETA: ${sends}`;
+    say.textContent = why;
+    $('[data-o=count]').textContent = `step ${at + 1} of ${steps.length}`;
+    $('[data-a=prev]').disabled = at === 0;
+    $('[data-a=next]').textContent = at === steps.length - 1 ? 'Start again' : 'Next step';
+  };
+  const choose = x => { press(tabs, x); steps = SC[x.dataset.sc]; at = 0; draw(); };
+  tabs.forEach(x => on(x, 'click', () => choose(x)));
+  on($('[data-a=next]'), 'click', () => { at = (at + 1) % steps.length; draw(); });
+  on($('[data-a=prev]'), 'click', () => { at = Math.max(0, at - 1); draw(); });
+  choose(tabs[0]);
+
+  const range = $('[data-in=min]');
+  const slide = () => {
+    const m = Number(range.value);
+    $('[data-o=mv]').textContent = m;
+    $('[data-el=dot]').setAttribute('cx', 20 + m * 20);
+    $('[data-o=what]').textContent = m < 10 ? 'Claim returns false. The row is left alone: nobody looks it up and nobody sends it.'
+      : 'Claim returns true. The new owner sees Attempts 1, looks the document up, and resends only if ETA answers that it does not have it.';
+  };
+  on(range, 'input', slide);
+  slide();
+}
+})();
+</script>

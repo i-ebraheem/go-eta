@@ -1,0 +1,128 @@
+<!-- {"id":"optional","title":"ETA is optional","minutes":10,"line":"tools"} -->
+<section class="chapter" id="ch-optional" data-line="tools">
+<h1>ETA is optional</h1>
+<p class="lede">Some customers must report to ETA, some must not, and some builds should not contain it at all. There are three independent switches.</p>
+<p>The trick is a <b>seam</b>: a small interface of the application's own, like a wall socket. Behind it you plug in either the real ETA service or one that does nothing. The rest of the application only knows the socket.</p>
+
+<h2>Flip the switches</h2>
+<figure class="diagram">
+<div class="switches">
+<button type="button" role="switch" aria-checked="true" data-sw="init"><i></i><span><b>1. At project creation</b><br>run <code>eta-init</code></span></button>
+<button type="button" role="switch" aria-checked="false" data-sw="noeta"><i></i><span><b>2. At build time</b><br>build with <code>-tags noeta</code></span></button>
+<button type="button" role="switch" aria-checked="false" data-sw="enabled"><i></i><span><b>3. At run time</b><br><code>Config.Enabled</code></span></button>
+</div>
+<div class="files" aria-label="Files of the application's ETA package"></div>
+<div class="result" aria-live="polite"></div>
+</figure>
+
+<h2>Switch 1: write the seam, or do not</h2>
+<p><a class="src" href="#/read/cmd/eta-init/main.go?L=1">eta-init</a> only writes four files into your module. It runs no command, changes no <code>go.mod</code> and overwrites nothing (<a class="src" href="#/read/cmd/eta-init/main.go?L=173">cmd/eta-init/main.go:173</a>).</p>
+<pre class="code wrap" tabindex="0"><code>go run github.com/i-ebraheem/go-eta/cmd/eta-init -kind invoice|receipt|both -dir internal/taxauthority</code></pre>
+<table class="plain names">
+<tr><th>File</th><th>What it is</th></tr>
+<tr><td><a class="src" href="#/read/cmd/eta-init/templates/port.go.tmpl?L=1">port.go</a></td><td>the socket: your own types and the <code>Service</code> interface, and the do-nothing service. No go-eta import.</td></tr>
+<tr><td><a class="src" href="#/read/cmd/eta-init/templates/eta_on.go.tmpl?L=1">eta_on.go</a></td><td>the real service, built with go-eta</td></tr>
+<tr><td><a class="src" href="#/read/cmd/eta-init/templates/store_on.go.tmpl?L=1">store_on.go</a></td><td>your <code>queue.Store</code>, for you to fill in; its methods return "not implemented yet"</td></tr>
+<tr><td><a class="src" href="#/read/cmd/eta-init/templates/eta_off.go.tmpl?L=1">eta_off.go</a></td><td>the stand-in for a build without ETA</td></tr>
+</table>
+
+<h2>Switch 2: leave it out of the binary</h2>
+<p>A <button type="button" class="term" data-term="build-tag">build tag</button> decides which files the compiler sees. <code>eta_on.go</code> and <code>store_on.go</code> start with <code>//go:build !noeta</code>, "only when noeta is not set". <code>eta_off.go</code> is the mirror image:</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/cmd/eta-init/templates/eta_off.go.tmpl?L=1">cmd/eta-init/templates/eta_off.go.tmpl, lines 1 to 11</a></figcaption><pre class="code" data-src="cmd/eta-init/templates/eta_off.go.tmpl" data-from="1" data-to="11" tabindex="0"><code>//go:build noeta
+
+// This build leaves ETA support out: do not import go-eta here.
+
+package {{.Package}}
+
+// Available tells the interface whether to offer ETA settings at all.
+const Available = false
+
+// New returns a service that does nothing, whatever the settings say.
+func New(Config, Deps) (Service, error) { return disabled{}, nil }</code></pre></figure>
+<div class="callout warn"><p>Keep your database migrations and ETA columns <b>outside</b> the tag. Then one database can move between a build with ETA and a build without.</p></div>
+
+<h2>Switch 3: off per customer</h2>
+<p>Even a build with ETA sends nothing until the customer's settings say so. <code>Enabled</code> is false by default, and then <code>New</code> returns the same do-nothing service before it creates any client.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/cmd/eta-init/templates/eta_on.go.tmpl?L=47">cmd/eta-init/templates/eta_on.go.tmpl, lines 47 to 50</a></figcaption><pre class="code" data-src="cmd/eta-init/templates/eta_on.go.tmpl" data-from="47" data-to="50" tabindex="0"><code>func New(cfg Config, deps Deps) (Service, error) {
+	if !cfg.Enabled {
+		return disabled{}, nil
+	}</code></pre></figure>
+<p>The generated code is tested: go-eta's test suite builds fresh modules with and without the tag and checks what gets linked (<a class="src" href="#/read/cmd/eta-init/main_test.go?L=165">cmd/eta-init/main_test.go:165</a>).</p>
+</section>
+<style>
+#ch-optional a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-optional figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-optional figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-optional figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-optional .diagram svg{width:100%;overflow:visible}
+#ch-optional .diagram svg text{fill:var(--ink)}
+#ch-optional .diagram svg .dim{fill:var(--ink-2)}
+#ch-optional .diagram svg .mono{font-family:var(--font-mono)}
+#ch-optional .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-optional .row.tight{margin:0}
+#ch-optional .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-optional .note{font-size:.9rem;color:var(--ink-2)}
+#ch-optional .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-optional details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-optional summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-optional details[open]>summary{margin-bottom:10px}
+
+#ch-optional table.names td:first-child{white-space:nowrap}
+#ch-optional pre.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+#ch-optional .switches{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px}
+#ch-optional .switches button{display:flex;gap:12px;align-items:center;text-align:left;border:2px solid var(--rule);background:var(--surface);border-radius:var(--r);padding:10px;cursor:pointer;min-height:64px;min-width:0}
+#ch-optional .switches i{flex:0 0 46px;height:26px;border-radius:13px;background:var(--surface-2);border:2px solid var(--ink-2);position:relative}
+#ch-optional .switches i::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:var(--ink-2);top:3px;left:3px;transition:left .2s}
+#ch-optional .switches [aria-checked=true]{border-color:var(--line)}
+#ch-optional .switches [aria-checked=true] i{background:var(--ink);border-color:var(--ink)}
+#ch-optional .switches [aria-checked=true] i::after{left:23px;background:var(--surface)}
+#ch-optional .switches button:disabled{opacity:.45;cursor:default}
+#ch-optional .files{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px}
+#ch-optional .file{border:3px solid var(--line);border-radius:var(--r);padding:8px 10px;font:700 .85rem var(--font-mono);background:var(--line-soft)}
+#ch-optional .file span{display:block;font:400 .8rem var(--font-body)}
+#ch-optional .file.out{border-style:dashed;border-color:var(--rule);background:none;color:var(--ink-2)}
+#ch-optional .result p{margin:0 0 6px}
+</style>
+<script>
+(()=>{
+const ID = 'optional';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+function init() {
+  const sw = n => $(`[data-sw=${n}]`), is = n => sw(n).getAttribute('aria-checked') === 'true';
+  const draw = () => {
+    const has = is('init'), noeta = is('noeta'), en = is('enabled');
+    sw('noeta').disabled = !has;
+    sw('enabled').disabled = !has || noeta;
+    const files = [['port.go', has], ['eta_on.go', has && !noeta], ['store_on.go', has && !noeta], ['eta_off.go', has && noeta]];
+    $('.files').innerHTML = files.map(([f, inn]) => `<div class="file ${inn ? '' : 'out'}">${f}<span>${inn ? 'compiled' : has ? 'left out by the tag' : 'does not exist'}</span></div>`).join('');
+    let r;
+    if (!has) r = ['The application has no seam and no ETA code at all.', 'Nothing to build, nothing to configure.'];
+    else if (noeta) r = ['go-eta in the binary: no. Available is false, so hide the ETA settings screen.', 'New returns the do-nothing service whatever the settings say. Nothing is sent.'];
+    else if (!en) r = ['go-eta in the binary: yes. Available is true.', 'New returns the do-nothing service: queue runs report nothing and IssueReceipt returns ErrDisabled. No calls are made.'];
+    else r = ['go-eta in the binary: yes. Available is true.', 'New builds real clients and runners. A queue pass sends to ETA, once store_on.go is filled in. An empty Environment means preprod.'];
+    $('.result').innerHTML = r.map((x, i) => `<p>${i ? esc(x) : '<b>' + esc(x) + '</b>'}</p>`).join('');
+  };
+  ['init', 'noeta', 'enabled'].forEach(n => on(sw(n), 'click', () => { sw(n).setAttribute('aria-checked', String(!is(n))); draw(); }));
+  draw();
+}
+})();
+</script>

@@ -1,0 +1,23 @@
+{
+"path": ".github/workflows/ci.yml",
+"title": "The automatic checker",
+"summary": "**CI** (continuous integration) runs the checks on a fresh machine every time code is pushed to GitHub or a pull request is opened. This file tells GitHub Actions, GitHub's service for that, what to run.",
+"before": ["The file is **YAML**, a format where indentation shows what belongs to what."],
+"segments": [
+ {"from": 1, "to": 9, "title": "When, and with what rights",
+  "note": "It runs on every push and pull request. The job's access to the repository is limited to reading.",
+  "why": "Least privilege: a misbehaving step cannot change the repository with the automatic credential."},
+ {"from": 10, "to": 19, "title": "Prepare the machine",
+  "note": "On a fresh Ubuntu Linux machine, fetch the code (without leaving Git credentials behind) and install the Go version named in `go.mod`.",
+  "lines": {"14": "`actions/checkout` is a ready-made step that downloads the repository."}},
+ {"from": 20, "to": 27, "title": "Formatting",
+  "note": "`gofmt` is Go's standard formatter. `gofmt -l` lists files that are not formatted; any output fails the build."},
+ {"from": 28, "to": 37, "title": "Analyse, test, cross-build",
+  "note": "`go vet` looks for suspicious code. `go test -race` runs all tests while watching for goroutines that touch the same data unsafely. The code is vetted for Windows too, then built for both systems with `CGO_ENABLED=0`, which means without any C code.",
+  "why": "Part of the signer exists only for Windows, so a Linux-only check would not even compile it.",
+  "watch": "Windows code is checked and built here, not run.",
+  "lines": {"33": "`GOOS` chooses the target operating system.", "36": "`./...` means this folder and everything under it."}}
+],
+"quiz": [],
+"try": "Run the same checks locally: `gofmt -l . && go vet ./... && GOOS=windows go vet ./...`"
+}

@@ -1,0 +1,357 @@
+{
+ "path": "etatest/fake.go",
+ "title": "A pretend ETA on your own machine",
+ "summary": "A small web server that behaves the way the SDK (ETA's developer documentation) describes ETA: login, submitting invoices, searching, status and cancellation. Tests use it, and it can be told to fail in chosen ways. It is a model of the SDK, not of the real ETA.",
+ "before": [
+  "An **API** is a set of web addresses a program calls; **HTTP** is the protocol, and each answer has a status number such as 200 (fine) or 401 (not allowed).",
+  "**JSON** is the text format of the messages: objects with named values, and lists.",
+  "You log in once and receive a **token**, a temporary pass you attach to every later request."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 7,
+   "title": "What the fake checks",
+   "note": "The comment lists what is verified: login details, the token, each invoice's signature and each receipt's uuid. A **CAdES-BES signature** is the signature format ETA asks for. The **serialization** is the single agreed text form of a document that gets signed or hashed.",
+   "watch": "A test that passes against this fake proves agreement with our reading of the documentation. It proves nothing about the real ETA.",
+   "go": "A comment starting `// Package etatest` directly above `package` documents the package."
+  },
+  {
+   "from": 8,
+   "to": 25,
+   "title": "Imports",
+   "note": "`net/http` handles web requests and `net/http/httptest` starts a throwaway server. From go-eta itself: `eta` for the serialization and `cades` for checking signatures."
+  },
+  {
+   "from": 26,
+   "to": 37,
+   "title": "Options",
+   "note": "How you want the fake: the credentials it accepts, optionally the identity of a point of sale (POS, a till), and how long tokens last.",
+   "go": "`interface{ Cleanup(func()) }` is an unnamed **interface**: anything with a `Cleanup` method. A `*testing.T` has one, so this file does not have to import `testing`.",
+   "lines": {
+    "30": "Give the test here and the server shuts down by itself when the test ends."
+   }
+  },
+  {
+   "from": 38,
+   "to": 46,
+   "title": "Server: what was received",
+   "note": "Tests read these fields to see what arrived. `Submissions` holds the documents per submission, `Bodies` the raw request bytes.",
+   "go": "`*httptest.Server` without a field name is **embedding**: `Server` gets its fields and methods, such as `URL` and `Close`. A `sync.Mutex` is a lock that only one goroutine (lightweight thread) holds at a time.",
+   "lines": {
+    "43": "Hold this while you touch the fields if requests may still be running."
+   }
+  },
+  {
+   "from": 47,
+   "to": 52,
+   "title": "Server: first controls",
+   "note": "A test sets `Status` to change what a document is reported as, `Reject` to refuse particular documents and `FailNext` to fail one call.",
+   "go": "`map[string]string` is a lookup table from text to text."
+  },
+  {
+   "from": 53,
+   "to": 61,
+   "title": "Switches that cause trouble",
+   "note": "`Down` answers 503 (unavailable). `Unindexed` hides accepted documents from queries, like a search index that lags behind. `LoseResponse` processes a submission and then drops the connection.",
+   "why": "Lost answers and late indexing are the cases where software sends a document twice. They cannot be produced on demand against a real service, so the fake produces them."
+  },
+  {
+   "from": 62,
+   "to": 67,
+   "title": "Cancelling and signature records",
+   "note": "`CancelCode` makes cancelling fail. `Cancelled` and `Declined` record what clients asked for, and `SignatureErrors` collects every signature that did not verify."
+  },
+  {
+   "from": 68,
+   "to": 79,
+   "title": "Private state",
+   "note": "Lower case fields are the fake's own memory: the current token, a counter, the accepted invoices and receipts, and a table of submission bodies already seen.",
+   "lines": {
+    "76": "The key is a SHA-256 **digest**, a 32 byte fingerprint of the request body."
+   }
+  },
+  {
+   "from": 80,
+   "to": 93,
+   "title": "New: start the server",
+   "note": "Fills in the default token lifetime, creates the empty tables and starts listening. It returns the addresses to hand to a client: all three are this one server.",
+   "go": "Writing to a map that was never created crashes, hence all the `map[...]{}`. `http.HandlerFunc(s.handle)` turns a method into something that serves requests.",
+   "lines": {
+    "90": "Registers automatic shutdown."
+   }
+  },
+  {
+   "from": 94,
+   "to": 101,
+   "title": "RevokeTokens",
+   "note": "Makes existing tokens invalid, so a client's re-login can be tested.",
+   "go": "`defer` schedules a call for when the function returns, so the lock is always released."
+  },
+  {
+   "from": 102,
+   "to": 108,
+   "title": "ForgetSubmissions",
+   "note": "Ends the period in which an identical submission is refused, as if time had passed.",
+   "go": "`clear` empties a map."
+  },
+  {
+   "from": 109,
+   "to": 121,
+   "title": "Refuse an identical submission",
+   "note": "If the same bytes were submitted before, answer 422 with a `Retry-After` header saying to wait 600 seconds. It returns true when it has already answered.",
+   "why": "The client must cope with this answer when it resends a document whose first answer was lost."
+  },
+  {
+   "from": 122,
+   "to": 131,
+   "title": "Writing answers",
+   "note": "`writeJSON` sets the content type and status and writes the value as JSON. `etaErr` builds an error object in the shape the fake uses for ETA errors.",
+   "go": "`any` means a value of any type. The header must be set before `WriteHeader` sends the status."
+  },
+  {
+   "from": 132,
+   "to": 145,
+   "title": "Is the login right?",
+   "note": "The request must ask for `client_credentials`, the way one program logs in to another. A till sends its ID, secret and POS details; a normal business sends ID and secret in **basic authentication**, a standard login header.",
+   "lines": {
+    "138": "Every POS value must match, including the serial number."
+   }
+  },
+  {
+   "from": 146,
+   "to": 159,
+   "title": "The front door: tokens",
+   "note": "Every request comes through `handle`, under the lock. The token address is served first: with good credentials the fake counts the login, makes a new numbered token and returns it with its lifetime.",
+   "lines": {
+    "148": "One request at a time, which keeps the fake simple and safe.",
+    "156": "Each login replaces the previous token."
+   }
+  },
+  {
+   "from": 160,
+   "to": 163,
+   "title": "No token, no entry",
+   "note": "Every address except the login one requires the current token in the `Authorization` header. Otherwise the answer is 401.",
+   "lines": {
+    "161": "A status with no body."
+   }
+  },
+  {
+   "from": 164,
+   "to": 174,
+   "title": "The one-off and the outage",
+   "note": "`FailNext` fails exactly one call with the status you chose, adding `Retry-After: 1`. `Down` fails all of them until switched off.",
+   "lines": {
+    "172": "503 means the service is unavailable.",
+    "166": "Cleared at once, so only one call fails."
+   }
+  },
+  {
+   "from": 175,
+   "to": 184,
+   "title": "Routing, part 1",
+   "note": "**Routing** is choosing code by the request's method (GET, POST, PUT) and address. Receipts are tried first; then document search, the raw form of a document and its printable PDF (a placeholder).",
+   "go": "A `switch` without a value takes the first true case. `case s.handleReceipts(w, r):` calls the function; if it handled the request it returns true and nothing else runs.",
+   "lines": {
+    "181": "A fake answer: only the uuid and status."
+   }
+  },
+  {
+   "from": 185,
+   "to": 195,
+   "title": "Decline, submit, recent",
+   "note": "Declining a cancellation or rejection request is recorded per uuid. `cancelation` is spelled with one l because that is the address the code expects. Then come submitting documents and listing recent ones.",
+   "go": "`strings.Cut` splits text at the first separator."
+  },
+  {
+   "from": 196,
+   "to": 206,
+   "title": "Details of one document",
+   "note": "Returns the status, and for an invalid document a list of the validation steps that failed, so a client's error reading can be tested.",
+   "lines": {
+    "198": "The status comes from the `Status` table, which tests set."
+   }
+  },
+  {
+   "from": 207,
+   "to": 214,
+   "title": "Cancelling: read the request",
+   "note": "A PUT to a document's state address. The uuid is cut out of the address and the body gives the wanted status and a reason.",
+   "lines": {
+    "210": "A broken body leaves both empty and is refused below.",
+    "211": "Lets a test see how a refusal to cancel is handled."
+   }
+  },
+  {
+   "from": 215,
+   "to": 226,
+   "title": "Cancelling: apply it",
+   "note": "Only `cancelled` with a reason is accepted. The reason is recorded and later queries report the new status. Unknown addresses end in 404 (not found).",
+   "lines": {
+    "220": "Later queries report the new status.",
+    "223": "The last resort of the routing switch."
+   }
+  },
+  {
+   "from": 227,
+   "to": 233,
+   "title": "Status of a document",
+   "note": "Whatever a test put in the `Status` table, otherwise `Valid`."
+  },
+  {
+   "from": 234,
+   "to": 238,
+   "title": "Recent documents: which page",
+   "note": "A **page** is one slice of a long list. The page number and size are read from the address.",
+   "go": "`strconv.Atoi` turns text into a number; on bad input it gives 0, and `max` raises it to 1."
+  },
+  {
+   "from": 239,
+   "to": 249,
+   "title": "Recent documents: newest first",
+   "note": "Walks the requested slice from the newest end, adding each document's current status.",
+   "lines": {
+    "241": "Copies the stored map so adding `status` does not change the stored one.",
+    "244": "`.(string)` says the stored value is text."
+   }
+  },
+  {
+   "from": 250,
+   "to": 259,
+   "title": "Search: the date range is required",
+   "note": "Search refuses a request without both dates, with the end before the start, or with more than 30 days between them.",
+   "why": "A client that forgets the range fails here in tests.",
+   "go": "Go describes date formats with a sample date: `2006-01-02T15:04:05` means year, month, day, hour, minute, second."
+  },
+  {
+   "from": 260,
+   "to": 270,
+   "title": "Collect the matches",
+   "note": "Walks documents newest first, skipping those with another internal ID (your own document number) or issued outside the range. With `Unindexed` set the loop never runs, so nothing is found.",
+   "lines": {
+    "264": "`&&` binds tighter than `||`: wrong ID, or a readable date that is out of range.",
+    "267": "`maps.Clone` copies before adding the status."
+   }
+  },
+  {
+   "from": 271,
+   "to": 284,
+   "title": "Continuation token",
+   "note": "Instead of page numbers, search hands back a **continuation token** saying where to resume; here it is simply the next position. `EndofResultSet` means there is nothing more.",
+   "go": "`found[start:end]` is the part of the list from `start` up to, not including, `end`."
+  },
+  {
+   "from": 285,
+   "to": 293,
+   "title": "Submit: read the envelope",
+   "note": "A submission is an **envelope** holding a list of documents. A malformed one gets 400 (bad request).",
+   "go": "`json.RawMessage` keeps a part of JSON as its original bytes instead of decoding it, which matters for checking a signature. The struct tag `json:\"documents\"` names the JSON field."
+  },
+  {
+   "from": 294,
+   "to": 300,
+   "title": "Submit: duplicates and bookkeeping",
+   "note": "A repeated body gets 422. Otherwise the raw bytes are kept, so tests can check what was really sent, and the submission gets a numbered identity.",
+   "lines": {
+    "299": "`[]any{}` so that an empty list appears as `[]` in JSON.",
+    "300": "The submission's identity, numbered in sequence."
+   }
+  },
+  {
+   "from": 301,
+   "to": 310,
+   "title": "Judge: the test's own refusals",
+   "note": "Each document is decided on its own. First, if its internal ID (your document number) is in `Reject`, it is refused with a nested error.",
+   "go": "`x, _ := v.(string)` takes the value if it is text and gives \"\" otherwise.",
+   "lines": {
+    "305": "`x, _ := v.(string)` takes the value if it is text and gives \"\" otherwise."
+   }
+  },
+  {
+   "from": 311,
+   "to": 315,
+   "title": "Judge: the signature",
+   "note": "A document whose signature does not check out is refused and the reason collected, so a test can assert there were none.",
+   "lines": {
+    "314": "Go on to the next document: one bad one does not spoil the others.",
+    "312": "Signature failures are also collected so a test can assert there were none."
+   }
+  },
+  {
+   "from": 316,
+   "to": 325,
+   "title": "Accept",
+   "note": "An accepted invoice gets a made-up uuid (ETA assigns it for invoices) and is remembered for later searches."
+  },
+  {
+   "from": 326,
+   "to": 333,
+   "title": "Record, maybe vanish, answer",
+   "note": "With `LoseResponse` set, the documents are already stored, and then the connection is cut without an answer. Otherwise the reply is 202, \"taken for processing\", listing the accepted and rejected ones.",
+   "go": "`panic(http.ErrAbortHandler)` is the standard way to abort a response: the server recovers it quietly and drops the connection. The deferred unlock still runs.",
+   "lines": {
+    "329": "This models the dangerous case: ETA has the document and you do not know."
+   }
+  },
+  {
+   "from": 334,
+   "to": 345,
+   "title": "verify: what is signed, and how many",
+   "note": "Version 0.9 documents are unsigned and pass. Any other must carry exactly one signature of type `I`, the issuer's.",
+   "lines": {
+    "338": "A failed type check gives an empty list, caught by the count."
+   }
+  },
+  {
+   "from": 346,
+   "to": 357,
+   "title": "verify: check the signature",
+   "note": "The signature is **base64** text (binary written with letters), decoded to bytes. The fake builds the serialization from the very bytes it received and asks `cades.Verify` whether the signature matches them.",
+   "why": "If the client altered the document after signing, or serialized it differently from this code, the test fails here.",
+   "watch": "`cades.Verify` does not judge the certificate's dates or who issued it."
+  },
+  {
+   "from": 358,
+   "to": 363,
+   "title": "UUIDFor",
+   "note": "Lets a test ask which uuid the fake gave to one of its internal IDs, so it can then set that document's status. It takes the lock itself."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "What does `LoseResponse` simulate?",
+   "options": [
+    "ETA never receives the submission",
+    "ETA processes it but the answer never arrives",
+    "ETA answers 503",
+    "The token expires"
+   ],
+   "answer": 1,
+   "why": "The documents are stored first and only then is the connection cut."
+  },
+  {
+   "q": "How does the fake check an invoice's signature?",
+   "options": [
+    "It trusts the client",
+    "It compares the certificate with a stored one",
+    "It serializes the received bytes and verifies the signature against that",
+    "It asks the real ETA"
+   ],
+   "answer": 2,
+   "why": "`verify` calls `eta.Serialize` on the raw document and then `cades.Verify`."
+  },
+  {
+   "q": "A test passes against this fake. What has been shown?",
+   "options": [
+    "The code works with the real ETA",
+    "The code agrees with this model of the SDK",
+    "The certificate is accepted by ETA",
+    "Nothing at all"
+   ],
+   "answer": 1,
+   "why": "The package comment says it is a model of the SDK, not of the real ETA's behaviour."
+  }
+ ],
+ "try": "Run two programs' worth of runners against one fake: `go test ./etatest -run TestEndToEndSharedStore -v`"
+}

@@ -1,0 +1,18 @@
+{
+"path": "deps_test.go",
+"title": "A guard on dependencies",
+"summary": "A test that fails if the parts a receipt-only application uses start pulling in signing, certificate, Windows or decimal libraries.",
+"before": ["A **dependency** is any other package your program needs in order to build, directly or through another package."],
+"segments": [
+ {"from": 1, "to": 9, "title": "Imports",
+  "note": "`os/exec` lets the test run another program, here the `go` command itself."},
+ {"from": 10, "to": 34, "title": "Ask Go what gets linked",
+  "note": "`go list -deps` prints every package needed by the root package, `queue` and `receipt`. This is done for Linux and for Windows, and any banned name fails the test.",
+  "why": "Receipts are not signed, so a shop application should not have to carry certificate or USB token code. One careless import would add it, and only a check like this notices.",
+  "watch": "The test looks at these three packages only; `invoice` legitimately depends on signing.",
+  "go": "`t.Skip` marks a test as not run. `append(cmd.Environ(), \"GOOS=\"+goos)` sets the target operating system for the command.",
+  "lines": {"24": "Copies that the standard library carries inside itself are ignored.", "27": "A simple substring match on the package path."}}
+],
+"quiz": [],
+"try": "See the list the test inspects: `go list -deps . ./queue ./receipt`"
+}

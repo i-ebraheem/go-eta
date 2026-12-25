@@ -1,0 +1,260 @@
+{
+ "path": "cmd/eta-init/main.go",
+ "title": "The generator that cuts the seam",
+ "summary": "`eta-init` is a small command you run once inside your own application. It writes a new package with four Go files that form a **seam**: one boundary through which the whole application talks to ETA (the Egyptian Tax Authority), with a real version and a do-nothing version behind it. It only writes files.",
+ "before": [
+  "A **module** is a Go project: a folder tree with a `go.mod` file at its top.",
+  "A **package** is one folder of Go files that are compiled together and share a name.",
+  "A **build tag** is a label you pass to the compiler (`-tags noeta`) that decides which files are compiled at all."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 10,
+   "title": "What this command is for",
+   "note": "The comment above `package main` is the command's documentation. **Scaffolding** is the name for this kind of tool: it writes starter code that then belongs to you and that you edit.\n\nThe example on line 7 shows the two inputs: `-kind` (which documents you issue: e-invoices, e-receipts or both) and `-dir` (where the new package goes).",
+   "why": "The seam is what makes ETA optional. The application imports only the new package. In a `-tags noeta` build the files that import go-eta are not compiled, so no go-eta code ends up in the program.",
+   "go": "`package main` marks a folder that compiles to a program you can run, not a library. `go run some/path@latest` downloads, builds and runs such a program in one step.",
+   "lines": {
+    "9": "It never runs `go get` for you and never edits `go.mod`; it prints what to do next."
+   }
+  },
+  {
+   "from": 11,
+   "to": 28,
+   "title": "Imports",
+   "note": "Everything here comes from the Go standard library, the code that ships with Go itself. Note the group of `go/...` packages: they are Go's own tools for reading and formatting Go source, which a code generator needs.\n\n`text/template` fills in text files that have blanks and conditions.",
+   "go": "`import ( ... )` lists the other packages this file uses. The last part of the path is the name you call them by: `path/filepath` is used as `filepath`."
+  },
+  {
+   "from": 29,
+   "to": 39,
+   "title": "The templates travel inside the program",
+   "note": "A **template** is a text file with instructions such as \"include this part only for invoices\". The four templates live in the `templates/` folder next to this file.\n\n`files` names the four outputs, in the order they are written. `data` is everything a template can ask about: the package name and the two yes/no answers.",
+   "why": "Embedding means the compiled tool carries its templates with it, so it works from any directory without extra files.",
+   "go": "`//go:embed pattern` is a special comment: at compile time Go copies the matching files into the variable below it. `embed.FS` behaves like a small read-only disk. A `struct` groups named fields; `Invoice, Receipt bool` declares two true/false fields at once. Names starting with a capital letter are **exported**, which templates require in order to read them.",
+   "lines": {
+    "30": "This comment is an instruction to the compiler. Remove it and the variable stays empty."
+   }
+  },
+  {
+   "from": 40,
+   "to": 49,
+   "title": "main: a thin shell",
+   "note": "`main` does only what cannot be tested easily: find the current folder, pass the command line arguments to `run`, and turn an error into an exit code.\n\nAsking for help with `-h` comes back as the special error `flag.ErrHelp`. That is not a failure, so the program ends with status 0.",
+   "why": "All real work is in `run`, which takes the folder and the output as parameters. Tests can call it directly against a temporary folder.",
+   "go": "Go functions report problems by returning an `error` value; `nil` means no problem. `errors.Is(err, x)` asks whether `err` is, or wraps, the error `x`. `os.Args[1:]` is the list of arguments without the program's own name.",
+   "lines": {
+    "45": "Both conditions must hold: there is an error, and it is not just a help request.",
+    "47": "A non-zero exit code tells scripts that the command failed."
+   }
+  },
+  {
+   "from": 50,
+   "to": 58,
+   "title": "Declare and parse the flags",
+   "note": "A **flag** is a named option such as `-kind invoice`. `run` declares two of them and then reads the arguments. A bad flag is returned as an error.",
+   "go": "`flags.String` returns a **pointer**, the address of a string that `Parse` fills in. `io.Writer` is an **interface**: anything that accepts bytes, whether the terminal or a buffer in a test.",
+   "lines": {
+    "53": "`ContinueOnError` makes a bad flag return an error instead of killing the process.",
+    "56": "Parsing fills the two pointers."
+   }
+  },
+  {
+   "from": 59,
+   "to": 65,
+   "title": "Check what was asked",
+   "note": "Line 59 turns the one `kind` word into two yes/no answers, so `both` simply sets both. Then an unknown kind, a missing `-dir` or a leftover word (`flags.NArg() > 0`) stops the run.",
+   "go": "`*kind` reads the value a pointer points at. `||` means \"or\", `!` means \"not\".",
+   "lines": {
+    "59": "An unknown kind leaves both false, caught on the next line."
+   }
+  },
+  {
+   "from": 66,
+   "to": 73,
+   "title": "Decide the target and make sure it is safe",
+   "note": "`resolve` turns `-dir` into a full path and rejects places that cannot hold a package. The last part of that path becomes the package name, so `-dir internal/taxauthority` gives `package taxauthority`. `checkExisting` then makes sure nothing would be overwritten.",
+   "go": "`if err := f(); err != nil { ... }` declares `err` for just this `if` statement.",
+   "lines": {
+    "70": "`filepath.Base` returns the last element of a path."
+   }
+  },
+  {
+   "from": 74,
+   "to": 80,
+   "title": "Render all four before writing any",
+   "note": "Each template is filled in and kept in memory, in a table from file name to file contents.",
+   "why": "If the third template fails, you do not want a folder holding half a package that does not compile.",
+   "go": "`map[string][]byte{}` creates an empty **map** (a lookup table) from text to a slice of bytes. A **slice** is a list that can grow. `for _, name := range files` walks the list; `_` throws away the position number."
+  },
+  {
+   "from": 81,
+   "to": 91,
+   "title": "Write, and undo on failure",
+   "note": "The folder is created, then the files one by one. If one fails, the loop removes the files written before it.\n\n`files[:i]` means \"the first `i` names\", which are exactly the ones that already succeeded. The one that failed is not among them: `create` cleans up after itself.",
+   "why": "Only files this run created are removed. A file that blocked the write is not touched.",
+   "go": "`0o755` is a permission number in base 8: the owner may read, write and enter; others may read and enter. `_ = os.Remove(...)` deliberately ignores the error: the original failure is the one worth reporting."
+  },
+  {
+   "from": 92,
+   "to": 105,
+   "title": "Tell the person what is left to do",
+   "note": "The generator cannot finish the job: it knows nothing about your database. So it lists the files and the remaining steps. The most important work is filling in `store_on.go`, the part that reads and writes your ETA rows.\n\nStep 4 matters: you add an ETA row in the same **transaction** (an all-or-nothing group of database writes) as the sale or invoice it belongs to.",
+   "go": "Backticks make a **raw string** that can span several lines. `Fprintf` fills `%s` with the package name and writes to `out`."
+  },
+  {
+   "from": 106,
+   "to": 119,
+   "title": "Find the module's top folder",
+   "note": "Starting at `dir`, look for a file called `go.mod`; if there is none, go up one folder and try again. When `Dir` of a folder returns the folder itself, you are at the top of the disk and there is nothing left to try.",
+   "go": "A function can return two values; here `(string, bool)` means \"the answer, and whether there is one\". `for { }` with no condition loops until something returns."
+  },
+  {
+   "from": 120,
+   "to": 133,
+   "title": "Follow symbolic links, even for paths that do not exist yet",
+   "note": "A **symbolic link** is a file that points to another place. `EvalSymlinks` follows links but fails on a path that does not exist, and the target folder usually does not yet. So this function resolves the parent (and its parent, and so on) and glues the missing names back on.",
+   "why": "Without this, a link inside your module that points outside it would pass the \"is it inside the module\" check and files would land elsewhere.",
+   "watch": "A link pointing at nothing also reports \"does not exist\". `Lstat` looks at the link itself, so such a broken link is detected and refused.",
+   "go": "This function is named `real`, which hides Go's rarely used built-in `real` (for complex numbers) inside this package. It calls itself, which is **recursion**. `fs.ErrNotExist` is the standard \"no such file\" error.",
+   "lines": {
+    "124": "Success, or any error other than \"missing\", is returned as it is."
+   }
+  },
+  {
+   "from": 134,
+   "to": 146,
+   "title": "resolve: make both paths absolute",
+   "note": "The current folder is resolved, the module root is found above it, and a relative `-dir` is joined to the current folder. So running the tool from a subfolder, `-dir tax` means `tax` inside that subfolder.",
+   "lines": {
+    "140": "`ok` is false when no `go.mod` exists here or anywhere above."
+   }
+  },
+  {
+   "from": 147,
+   "to": 157,
+   "title": "Stay inside this module",
+   "note": "`rel` is the path from the module root to the target. It must not be `.` (the root itself) and `filepath.IsLocal` rejects anything that climbs out with `..`.\n\nLine 155 catches a second case: a folder with its own `go.mod` lower down is a **nested module**, a separate project that your application does not compile as part of itself.",
+   "lines": {
+    "147": "`Clean` removes `..` and doubled slashes before links are followed."
+   }
+  },
+  {
+   "from": 158,
+   "to": 171,
+   "title": "Names Go would not accept",
+   "note": "Every folder on the way is checked. The go command skips folders starting with `.` or `_` and folders named `testdata`, and treats `vendor` specially, so a package there would not work as expected.\n\nThe last name becomes the package name, so it must be a legal Go **identifier** (a name), not `main`, not `init` (Go refuses to import a package by that name), and not a built-in name such as `string`.",
+   "go": "`types.Universe` is the set of names Go predeclares everywhere, such as `int`, `true` and `len`. `||` means \"or\".",
+   "lines": {
+    "166": "`tax-authority` fails here (a hyphen is not allowed), and so does the keyword `func`."
+   }
+  },
+  {
+   "from": 172,
+   "to": 181,
+   "title": "Never overwrite",
+   "note": "For each of the four names: the only acceptable answer from the system is \"it does not exist\". Any other problem is returned, and an existing file stops the run.",
+   "why": "After the first run these files are yours, full of your database code. A second run must not erase it.",
+   "go": "`!errors.Is(...)` reads as \"the error is not this one\". `Lstat` asks about a path without following a link, so a link with that name also counts as existing.",
+   "lines": {
+    "176": "Some other trouble, for example no permission to look."
+   }
+  },
+  {
+   "from": 182,
+   "to": 186,
+   "title": "Which Go files are already there",
+   "note": "Go allows one package name per folder, so before adding files the tool lists what is already in it. A folder that does not exist yet is fine: there is nothing to clash with.",
+   "go": "`os.ReadDir` returns the entries of one folder. `errors.Is(err, fs.ErrNotExist)` asks whether the error means \"no such file or folder\".",
+   "why": "`filepath.Glob` would be shorter, but it reads `[` as part of a pattern, so a parent folder with brackets in its name would be misread.",
+   "lines": {
+    "184": "Any other error stops the run."
+   }
+  },
+  {
+   "from": 187,
+   "to": 202,
+   "title": "Do not mix two packages in one folder",
+   "note": "Only names ending in `.go` are looked at. Each file's `package` line is read, and a different name stops the run. A `_test` ending is ignored, because Go allows test files to use it.",
+   "go": "`parser.ParseFile` with `PackageClauseOnly` reads just the `package` line.",
+   "lines": {
+    "192": "Only the top of the file is parsed.",
+    "196": "`package x_test` counts as belonging to `x`.",
+    "200": "Nothing in the way.",
+    "188": "Skip everything that is not a Go file."
+   }
+  },
+  {
+   "from": 203,
+   "to": 211,
+   "title": "render: fill in one template",
+   "note": "The template is read from the embedded files, then **executed** (its instructions are run against `d`) into a memory buffer.",
+   "go": "`bytes.Buffer` collects written bytes; `&buf` passes its address so the template can write into it. `[]byte` is a list of bytes.",
+   "lines": {
+    "204": "`ParseFS` reads from the embedded file system, not from disk.",
+    "209": "A template that asks for a field `data` does not have fails here."
+   }
+  },
+  {
+   "from": 212,
+   "to": 219,
+   "title": "Format the result",
+   "note": "The text is formatted the way `gofmt`, Go's standard formatter, would do it.",
+   "why": "Conditions in a template leave uneven blank lines and alignment. Formatting fixes that. It also fails on code that is not valid Go syntax, so a broken template is caught and nothing is written. It does not check types or imports.",
+   "go": "`%w` in `Errorf` **wraps** an error: it adds context while keeping the original testable.",
+   "lines": {
+    "212": "`format.Source` is `gofmt` as a library.",
+    "214": "The file name is added so you know which template broke."
+   }
+  },
+  {
+   "from": 220,
+   "to": 230,
+   "title": "create: a new file or nothing",
+   "note": "Opens a file for writing only if it does not exist yet, writes the content and closes it. If writing or closing fails, it deletes the file again.",
+   "why": "`O_EXCL` makes the operating system refuse an existing file. `checkExisting` already looked, but this holds even if a file appeared in between. Because the call created the file itself, deleting it cannot destroy earlier work, and a half-written file does not make the next run refuse.",
+   "go": "`|` combines option bits. `errors.Join` returns both errors if both happen, and `nil` if neither does. Closing can report a failed write, so its error is kept.",
+   "lines": {
+    "226": "Writing and closing can both fail, and either counts.",
+    "227": "Remove the partly written file."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why are all four templates rendered before any file is written?",
+   "options": [
+    "So a failing template leaves the folder without a half written package",
+    "Because `text/template` can only run once",
+    "To write the files in parallel",
+    "Because `gofmt` needs all files together"
+   ],
+   "answer": 0,
+   "why": "Rendering can fail. Doing all of it first means such a failure happens while nothing is on disk."
+  },
+  {
+   "q": "You run `eta-init` a second time with the same `-dir`. What happens?",
+   "options": [
+    "The files are regenerated",
+    "Only missing files are added",
+    "It refuses because a target file already exists",
+    "It merges your changes with the templates"
+   ],
+   "answer": 2,
+   "why": "`checkExisting` stops at the first of the four names that exists, and `create` uses `O_EXCL` as well."
+  },
+  {
+   "q": "Which of these does `eta-init` do?",
+   "options": [
+    "Runs `go mod tidy`",
+    "Edits your `go.mod`",
+    "Creates database migrations",
+    "Writes four Go files and prints next steps"
+   ],
+   "answer": 3,
+   "why": "The package comment says it only writes files: it runs no command and changes no `go.mod`."
+  }
+ ],
+ "try": "From the repository root, generate into a throwaway module and read the result: `d=$(mktemp -d) && printf 'module example.com/app\\n\\ngo 1.26.0\\n' > $d/go.mod && go build -o $d/eta-init ./cmd/eta-init && (cd $d && ./eta-init -kind receipt -dir internal/taxauthority && ls internal/taxauthority)`"
+}

@@ -1,0 +1,36 @@
+{
+ "path": "receipt/insured_test.go",
+ "title": "Shared payment, buyer limit, batches, deadlines",
+ "summary": "Tests for the contractor split and also for the buyer identification threshold, the submission batch and the deadline helpers. It uses the helpers from `build_test.go`.",
+ "before": [
+  "A **contractor** pays part of a receipt and the **beneficiary** pays the rest.",
+  "Files in one test package share their helper functions."
+ ],
+ "segments": [
+  {"from": 1, "to": 21, "title": "A frozen receipt",
+   "note": "Holds the exact expected bytes of a plain receipt, uuid included, and compares. This is a **golden test**: adding the contractor feature must not change one byte of receipts that do not use it, nor should later changes by accident.",
+   "go": "The long text in backquotes is a raw string, taken as written."},
+  {"from": 22, "to": 41, "title": "The shares add up",
+   "note": "For contractor amounts from 0 to the full 34.2, including a tiny 0.00001, contractor plus beneficiary must equal the total exactly, payment method must be `CC`, the two members must end the JSON, and the uuid must cover them.",
+   "go": "`bytes.HasSuffix` checks how the body ends."},
+  {"from": 42, "to": 53, "title": "With a receipt discount",
+   "note": "A 10% discount lowers the total and the split still adds up. Rates 65 and 35 are sent as given, and a payment method you chose (`VC`) is kept."},
+  {"from": 54, "to": 83, "title": "Contractor validation",
+   "note": "Each case expects exactly one error: amount above total, negative amount, a rate above 100, a negative rate, a name over 100 characters. A return allows 200 characters and refuses 201.",
+   "go": "`strings.Repeat(\"م\", n)` uses an Arabic letter, so the test also proves the limit counts characters, not bytes."},
+  {"from": 84, "to": 107, "title": "The buyer threshold",
+   "note": "At exactly 25,000 both ID and name are required; at 24,999.99999 not. Setting 150,000 moves the line. `NoBuyerIDCheck` switches it off, but a negative threshold is still reported.",
+   "go": "`build(t, in)` with no further check means \"this must succeed\"."},
+  {"from": 108, "to": 125, "title": "Batch",
+   "note": "The request must be exactly the envelope around the two stored bodies, with or without `signatures`. Empty, broken, 501 receipts and over 1.5 MB are all refused.",
+   "go": "`map[receipt.Quirks]string` uses a struct as a map key, which Go allows when all its fields are comparable."},
+  {"from": 126, "to": 132, "title": "Deadlines",
+   "note": "Submit within 24 hours; corrections within 72, or 96 with a reference."}
+ ],
+ "quiz": [
+  {"q": "What would the golden test catch that a totals test might miss?",
+   "options": ["A wrong tax rate only", "Any change in the bytes, such as a new or reordered field", "A slow build", "A wrong password"], "answer": 1,
+   "why": "It compares the whole body, uuid included."}
+ ],
+ "try": "Run `go test ./receipt -run 'Contractor|BuyerThreshold|Batch|Deadlines' -v`."
+}

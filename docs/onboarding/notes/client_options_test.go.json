@@ -1,0 +1,39 @@
+{
+"path": "client_options_test.go",
+"title": "Testing the optional extras",
+"summary": "Tests for the client options added around the basics: language, watching traffic, correlation IDs, test root certificates and clock skew. All against local fake servers.",
+"before": ["A **certificate** proves a server's identity, and a **root** certificate is an authority you have chosen to trust."],
+"segments": [
+ {"from": 1, "to": 23, "title": "Imports and fake secrets",
+  "note": "Three recognisable secret strings, so that a leak is easy to search for.",
+  "go": "`encoding/pem` reads and writes certificates in their text form."},
+ {"from": 24, "to": 39, "title": "Shared fake and options",
+  "note": "`optionsFake` answers the login itself and passes every other request to the test's handler. `optionsFor` builds a point of sale configuration with spacing disabled."},
+ {"from": 40, "to": 63, "title": "Language and observing: setup",
+  "note": "The fake records the `Accept-Language` header and, on `/bad`, echoes the credentials back. The client is configured for Arabic and collects every `Exchange`.",
+  "go": "The mutex `mu` protects the `seen` list, since `Observe` must be safe for concurrent use."},
+ {"from": 64, "to": 81, "title": "Two calls",
+  "note": "One succeeds and one fails. The failure carries ETA's correlation ID, the language was sent both times, and there are exactly two exchanges: the login is not one of them."},
+ {"from": 82, "to": 99, "title": "Nothing secret is observed",
+  "note": "The fields of both exchanges are checked, and neither path, ID nor body may contain the secret, token, key or anything of the login call."},
+ {"from": 100, "to": 114, "title": "No answer, and a bad language",
+  "note": "With the server shut down, the observer still hears of the attempt, with status 0 and no body. Language `fr` is refused."},
+ {"from": 115, "to": 127, "title": "English by default",
+  "note": "Without a setting the header is `en`."},
+ {"from": 128, "to": 154, "title": "Test roots work, without side effects",
+  "note": "A fake `https` server has a certificate nobody trusts. The plain client fails; with `RootCAs` it succeeds, and your own `http.Client` is left unchanged.",
+  "go": "`httptest.NewTLSServer` is the encrypted version of the test server."},
+ {"from": 155, "to": 175, "title": "Test roots are refused where unsafe",
+  "note": "Rejected with a custom transport, and in four production setups: by name, by name with overrides, by official addresses, and by a disguised production host. Preproduction is accepted.",
+  "lines": {"165": "Capital letters, a trailing dot and an explicit port must not fool the check."}},
+ {"from": 176, "to": 196, "title": "Clock skew: setup",
+  "note": "A fixed fake clock, and a server that sends whatever `Date` the test chooses, or none. Before any answer, the skew is unknown.",
+  "lines": {"182": "Setting the header to `nil` stops Go's server adding its own."}},
+ {"from": 197, "to": 215, "title": "Ahead, behind, equal, then nothing",
+  "note": "Each answer's date replaces the measured skew, positive or negative. An answer without a date keeps the last one."}
+],
+"quiz": [
+ {"q": "How many `Exchange` records does `Observe` receive for a login plus two API calls?", "options": ["3", "2", "1", "0"], "answer": 1, "why": "The token request is never observed, because it carries credentials."}
+],
+"try": "Run the trust checks: `go test -run 'TestRootCAs|TestClockSkew' -v .`"
+}

@@ -1,0 +1,353 @@
+{
+ "path": "invoice/transport.go",
+ "title": "The adapter between the queue and ETA",
+ "summary": "`Transport` lets the generic `queue.Runner` work with invoices: it sends batches, asks for status, and finds out whether a send whose answer was lost actually arrived. It translates ETA's words, dates and errors into the queue's types.",
+ "before": [
+  "The **queue** keeps one row per document in your database and decides when to send it or ask about it.",
+  "A row is `Pending` until ETA takes it, then `Submitted`, then `Valid`, `Invalid`, `Rejected` or `Cancelled`.",
+  "The dangerous case: you sent a document and the connection dropped, so you do not know whether ETA has it.",
+  "Cancelling or rejecting is a request that the other side may decline for a while."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 13,
+   "title": "Imports",
+   "note": "Besides the standard library, this file uses the root `eta` package and `queue`, whose interfaces it fulfils.",
+   "go": "An import path such as `github.com/i-ebraheem/go-eta/queue` names a folder of this module; you then write `queue.Item`."
+  },
+  {
+   "from": 14,
+   "to": 19,
+   "title": "Two errors of its own",
+   "note": "Error codes for rows that the transport refuses before ETA ever sees them: a body that is not a usable document, or two rows with the same internal ID in one batch."
+  },
+  {
+   "from": 20,
+   "to": 33,
+   "title": "The Transport type",
+   "note": "`Transport` needs the `eta.Client` and, optionally, a clock. The three lines in the `var` block check at compile time that it has all the methods the queue expects.",
+   "why": "If someone changes a method and it no longer fits, the build fails here with a clear message, not somewhere far away.",
+   "go": "An **interface** is a list of methods; any type that has them satisfies it, without saying so. `var _ queue.Transport = Transport{}` assigns to `_` (nowhere) just to make the compiler check.",
+   "lines": {
+    "26": "Tests replace the clock; in normal use leave it nil.",
+    "30": "Required: submit and status.",
+    "31": "Optional: find a document whose answer was lost.",
+    "32": "Optional: declare batch limits."
+   }
+  },
+  {
+   "from": 34,
+   "to": 39,
+   "title": "Batch limits",
+   "note": "Tells the queue the same limits `Submit` enforces, plus how many bytes the envelope takes (the text around the documents), so the queue can pack batches that will pass.",
+   "go": "`func (Transport) Limits()` has no variable name before the type: the method uses nothing from the value."
+  },
+  {
+   "from": 40,
+   "to": 47,
+   "title": "The few fields read back",
+   "note": "A stored body is a whole invoice, but the transport only needs three things from it: internal ID, issue time and the issuer's ID. The decoder ignores all other keys."
+  },
+  {
+   "from": 48,
+   "to": 61,
+   "title": "Submit: get ready",
+   "note": "The queue hands over rows; this returns one result per row it can speak for. `ids` remembers which row each internal ID belongs to, because ETA's answer refers to documents by internal ID. `refuse` records a row as refused.",
+   "go": "`refuse := func(...)` is a closure: it can append to `results` declared outside it. A `map` is a lookup table; `map[string]string{}` creates an empty one.",
+   "lines": {
+    "58": "Key: internal ID. Value: the queue's row ID.",
+    "60": "A result without `Accepted: true` means refused."
+   },
+   "watch": "A repeated internal ID is left out of the request and refused. But if the request itself fails, that refusal is lost with it and the runner treats the row as sent like the others. A later lookup can then match it to the other row's document when both have the same issuer and issue time. Keep internal IDs unique."
+  },
+  {
+   "from": 62,
+   "to": 74,
+   "title": "Submit: sort the rows",
+   "note": "Each body is read. Rows that are not JSON or lack an internal ID are refused. A second row with an internal ID already in this batch is refused too. The rest are collected to be sent.",
+   "why": "If two documents shared an internal ID, ETA's answer could not say which row it meant, and one row might get the other's UUID.",
+   "watch": "The duplicate check covers one call only. It does not look at earlier batches or at your whole table.",
+   "go": "`_, dup := ids[h.InternalID]` asks a map whether the key exists; `dup` is true or false.",
+   "lines": {
+    "64": "`json.Unmarshal` fills `h` from the bytes.",
+    "73": "The stored bytes are passed on untouched."
+   }
+  },
+  {
+   "from": 75,
+   "to": 81,
+   "title": "Submit: send",
+   "note": "If nothing is left, only the refusals are returned and no request is made. Otherwise the batch is sent with `Submit` from `api.go`. A failed request returns just the error, and the queue treats every row of the batch according to that error.",
+   "lines": {
+    "80": "The refusals collected above are dropped too: the queue treats those rows like the rest of the failed batch."
+   }
+  },
+  {
+   "from": 82,
+   "to": 94,
+   "title": "Submit: translate the answer",
+   "note": "Accepted documents become results with ETA's UUID and long ID. Rejected ones become results with the list of errors. Answers about internal IDs this batch never sent are ignored.",
+   "watch": "A row that ETA mentions in neither list gets no result. The queue then tries it again later.",
+   "lines": {
+    "83": "`ok` is false when the internal ID is not one of ours.",
+    "90": "No `Accepted`, so the queue marks the row invalid (after checking, if an earlier send may have delivered it)."
+   }
+  },
+  {
+   "from": 95,
+   "to": 106,
+   "title": "Flatten nested errors",
+   "note": "ETA's errors form a tree: an error may hold detailed errors, which may hold more. This walks down and keeps the **leaves** (the ones with nothing below), because they name the actual field (`Target`) and problem.",
+   "go": "A function that calls itself is **recursive**. `fieldErrors(d)...` spreads the returned slice into `append`."
+  },
+  {
+   "from": 107,
+   "to": 115,
+   "title": "ETA's status words",
+   "note": "Turns ETA's text into a queue status, ignoring letter case.",
+   "go": "`switch` compares one value against several cases; Go does not fall through to the next case by itself."
+  },
+  {
+   "from": 116,
+   "to": 122,
+   "title": "Words for the end states",
+   "note": "Rejected and cancelled are mapped too, with both spellings of cancelled. A word it does not know gives the empty status, which means \"unknown\".",
+   "why": "Guessing a new word could mark a row with a wrong final state. Unknown changes nothing during polling."
+  },
+  {
+   "from": 123,
+   "to": 132,
+   "title": "What time is it for ETA?",
+   "note": "Deadlines in ETA's answers are on ETA's clock. **Clock skew** is the difference between that clock and yours; the client learns it from the `Date` header of responses. Adding it gives ETA's time.",
+   "why": "A computer whose clock is hours off would otherwise call a cancellation final too early or too late.",
+   "go": "`now := time.Now` stores the function itself (no parentheses), so it can be swapped. `now()` calls it.",
+   "lines": {
+    "130": "The second value says whether the skew is known; if not, it is zero anyway."
+   }
+  },
+  {
+   "from": 133,
+   "to": 142,
+   "title": "Reading ETA's dates",
+   "note": "Tries three date formats in turn: the standard one with a zone, one without a zone (read as UTC, universal time) and one without seconds. The second result says whether any of them worked.",
+   "go": "Go formats are written as an example of the reference moment `2006-01-02T15:04:05`; `Z07:00` stands for the zone."
+  },
+  {
+   "from": 143,
+   "to": 148,
+   "title": "request: what it judges",
+   "note": "The input is what ETA said about one cancellation or rejection: whether the status already says so (`said`), when it was asked, until when it can be declined, when it was declined, and the time now.",
+   "why": "The comment explains that ETA's documentation contradicts itself about the status while a decline is still possible. So the status alone is not enough to call it final; the dates must allow it too."
+  },
+  {
+   "from": 149,
+   "to": 159,
+   "title": "request: read the three dates",
+   "note": "Each date is trimmed and parsed. A date that cannot be read leaves its time at zero.",
+   "go": "Inside a function you can declare a helper such as `text`. Here it turns a possibly nil `*string` into a plain string; `*s` reads what the pointer points at.",
+   "lines": {
+    "155": "Keeps the raw text, so \"present but unreadable\" can be told from \"absent\".",
+    "159": "`At` is when it was requested, `FinalAt` when it takes effect unless declined."
+   }
+  },
+  {
+   "from": 160,
+   "to": 164,
+   "title": "request: three questions",
+   "note": "**stands**: was it declined, and does that decline answer the latest request (not older than it)? With no request date at all, any decline counts. **unsure**: there is a decline, but the two dates cannot be compared. **over**: is the period for declining finished, or was none given?",
+   "watch": "A requester can ask again after a decline. The old decline is then older than the new request and must not count.",
+   "go": "`&&` binds tighter than `||`, so `asked == \"\" || atOK && noOK && ...` reads as `asked == \"\" || (all the others)`.",
+   "lines": {
+    "161": "`!no.Before(at)` means the decline is at or after the request.",
+    "164": "A window ending before the request belongs to an earlier request, so it does not finish this one."
+   }
+  },
+  {
+   "from": 165,
+   "to": 176,
+   "title": "request: decide the phase",
+   "note": "A standing decline gives `declined`. If ETA's status says it happened, nothing is unsure and the window is over, it is `final`. If ETA says so or a request date exists, it is only `requested`. Otherwise there is no request and an empty value is returned.",
+   "why": "Most doubts lead to `requested`, which keeps the document `Valid` and watched, not wrongly closed. An unreadable request date does not block `final` when the status says so and the window has clearly ended.",
+   "watch": "Even with the window over, a status that still says `Valid` never gives `final`.",
+   "go": "A `switch` with no value after it works as an if / else if chain: the first true case wins.",
+   "lines": {
+    "173": "This also discards the times parsed above."
+   }
+  },
+  {
+   "from": 177,
+   "to": 189,
+   "title": "Status: ask about one row",
+   "note": "Fetches the document's details by the UUID stored on the row and starts a `queue.State` with the translated status and IDs.",
+   "lines": {
+    "182": "Without a UUID there is nothing to ask about.",
+    "189": "The status here is still ETA's raw claim; the next lines refine it."
+   }
+  },
+  {
+   "from": 190,
+   "to": 194,
+   "title": "Status: read both requests",
+   "note": "`request` is called once for cancellation and once for rejection, each with its own three dates and the current ETA time."
+  },
+  {
+   "from": 195,
+   "to": 204,
+   "title": "Status: only final changes the row",
+   "note": "For a document that passed validation, the status is reset to `Valid` and only a `final` phase turns it into `Cancelled` or `Rejected`.",
+   "watch": "If both were somehow final, `Rejected` wins because it is assigned last.",
+   "go": "`case queue.Valid, queue.Cancelled, queue.Rejected:` lists several values for one case.",
+   "lines": {
+    "197": "Start from \"still stands\", then prove otherwise."
+   }
+  },
+  {
+   "from": 205,
+   "to": 212,
+   "title": "Status: attach the reasons",
+   "note": "An invalid document gets its validation errors. ETA's free-text status reason is added for invalid and rejected ones.",
+   "lines": {
+    "206": "`Errors` is the method in `api.go`."
+   }
+  },
+  {
+   "from": 213,
+   "to": 219,
+   "title": "How far Lookup searches",
+   "note": "Lookup searches 24 hours before and after the issue time, and reads at most 20 pages before it gives up.",
+   "go": "`24 * time.Hour` is a `time.Duration`, a length of time."
+  },
+  {
+   "from": 220,
+   "to": 230,
+   "title": "Why Lookup exists",
+   "note": "`Lookup` answers: did an earlier send arrive? ETA chooses the UUID, so if the answer was lost you have none. The library searches by internal ID and time, then compares issuer and time itself.\n\nOnly `queue.ErrNotFound` lets the queue send again. Every doubtful situation returns a different error, which postpones the row.",
+   "why": "Saying \"not found\" wrongly would send the same invoice twice.",
+   "watch": "The comment states what is unconfirmed: the fields of the real answer, and how long ETA takes to make a new document searchable."
+  },
+  {
+   "from": 231,
+   "to": 243,
+   "title": "Lookup: read the stored body",
+   "note": "Takes the internal ID and issue time out of the row's body. A body that cannot be read, or has no internal ID, is answered with not found, since ETA could never have accepted it. A row with no body at all is an error.",
+   "go": "`issued, err := time.Time{}, json.Unmarshal(item.Body, &h)` declares two variables in one line: an empty time and the decoding error.",
+   "lines": {
+    "238": "Only parsed when the JSON itself was fine."
+   }
+  },
+  {
+   "from": 244,
+   "to": 254,
+   "title": "Lookup: start searching",
+   "note": "Builds the query with the window around the issue time, up to 100 results a page. `best` will hold the preferred match. Results carrying a different internal ID are skipped.",
+   "why": "ETA does not document that the internal ID filter matches exactly, so it is checked again here.",
+   "go": "`for range lookupPages` repeats a fixed number of times; no counter variable is needed."
+  },
+  {
+   "from": 255,
+   "to": 267,
+   "title": "Lookup: is it really ours?",
+   "note": "A result missing its internal ID, issuer or time cannot be judged, so the whole lookup is inconclusive. The same happens for an unreadable time, or a match without a UUID. A result with another issuer or another issue moment is a different document.",
+   "go": "`%q` prints a string in quotes. `at.Equal(issued)` compares moments, so the same instant written in another time zone still matches.",
+   "lines": {
+    "262": "All three together identify the document: internal ID, issuer, issue time."
+   }
+  },
+  {
+   "from": 268,
+   "to": 275,
+   "title": "Lookup: keep the best match",
+   "note": "There can be several results for one document, for example a refused copy and a good one. The highest ranked is kept. Once a page is done, a live match (valid, submitted or unknown) is returned at once.",
+   "lines": {
+    "269": "The first match, or a better one, replaces `best`.",
+    "273": "`rank(\"\")` is 3, so ranks 3, 4 and 5 return here."
+   }
+  },
+  {
+   "from": 276,
+   "to": 289,
+   "title": "Lookup: next page or verdict",
+   "note": "The end marker means the search is complete: with no match it is `ErrNotFound`, otherwise the dead match is checked in detail. A missing or unchanged token would loop forever, so it is an error. Any other token fetches the next page. Running out of pages is also an error, never \"not found\".",
+   "go": "`switch next := page.Metadata.ContinuationToken; next` declares `next` and switches on it in one line."
+  },
+  {
+   "from": 290,
+   "to": 299,
+   "title": "rank: which match matters",
+   "note": "Gives each status a score. Live documents score highest, and unknown is treated as live.",
+   "why": "If any copy might still stand, the row must follow it and must not be treated as dead."
+  },
+  {
+   "from": 300,
+   "to": 306,
+   "title": "rank: the dead ones",
+   "note": "Cancelled beats rejected, and invalid scores lowest.",
+   "lines": {
+    "305": "Reached for `Invalid`, the only status not listed."
+   }
+  },
+  {
+   "from": 307,
+   "to": 314,
+   "title": "withReasons: only dead matches",
+   "note": "A search result has no decline dates and no reasons. Only an invalid, rejected or cancelled match needs a closer look.",
+   "lines": {
+    "313": "Live matches need no second look."
+   }
+  },
+  {
+   "from": 315,
+   "to": 322,
+   "title": "withReasons: read the details",
+   "note": "The details are read through `Status`. If a cancelled match turns out to be invalid in the details, the search's answer is kept.",
+   "go": "`queue.Item{UUID: found.UUID}` builds a struct with one field set; the others stay zero.",
+   "lines": {
+    "317": "A failed read gives no answer at all, so the row is postponed."
+   }
+  },
+  {
+   "from": 323,
+   "to": 329,
+   "title": "withReasons: merge",
+   "note": "Errors and request phases come from the details, and so does the status. So a search saying `Cancelled` becomes `Valid` when the cancellation can still be declined.",
+   "watch": "An unknown status in the details also replaces `Cancelled` or `Rejected`, but never `Invalid`."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "ETA's status says `Cancelled`, but the date until which the cancellation may be declined is tomorrow. What does `Status` report?",
+   "options": [
+    "`Cancelled`, phase final",
+    "An error, because the answer contradicts itself",
+    "`Valid`, with the cancellation phase `requested`",
+    "`Invalid`"
+   ],
+   "answer": 2,
+   "why": "The window is not over, so the request is only `requested` and the row stays `Valid`."
+  },
+  {
+   "q": "A search page comes back with `result: []` and no continuation token. What does `Lookup` return?",
+   "options": [
+    "An error saying the lookup is inconclusive, so the row is deferred",
+    "`queue.ErrNotFound`, so the row is sent again",
+    "A `Submitted` state",
+    "It asks for the same page again"
+   ],
+   "answer": 0,
+   "why": "Only a complete answer ending in `SearchEnd` can say not found. Anything less might hide a document that is there."
+  },
+  {
+   "q": "Two rows in one batch have the same internal ID. What happens?",
+   "options": [
+    "Both are sent and ETA sorts it out",
+    "The whole batch is refused",
+    "The second one overwrites the first",
+    "The first is sent; the second is refused with `duplicate_internal_id` without being sent"
+   ],
+   "answer": 3,
+   "why": "ETA answers by internal ID, so two rows could not be told apart."
+  }
+ ],
+ "try": "See a lost answer get recovered through `Lookup`, against the fake server: `go test ./invoice -run TestQueueWithInvoices -v`."
+}

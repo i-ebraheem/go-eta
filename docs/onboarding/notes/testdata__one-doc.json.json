@@ -1,0 +1,32 @@
+{
+"path": "testdata/one-doc.json",
+"title": "ETA's sample invoice",
+"summary": "A complete sample invoice from ETA's SDK, used by tests as trusted input for serialization and tax arithmetic. It is the best place to see what a real document looks like.",
+"before": [
+  "`testdata` is a folder name Go ignores when building; tests read files from it.",
+  "**JSON** writes objects in `{}` and lists in `[]`."
+],
+"segments": [
+ {"from": 1, "to": 36, "title": "Who sells to whom",
+  "note": "The `issuer` (seller) and `receiver` (buyer), each with an address, a type (`B` for business), an ID and a name."},
+ {"from": 37, "to": 46, "title": "Document header",
+  "note": "`documentType` `I` is an invoice. Then the issue time (the `Z` means UTC, the world reference time), the seller's activity code, its own invoice number (`internalID`) and order references.",
+  "watch": "`documentTypeVersion` is `0.9`, the unsigned trial form. This file has no `signatures`."},
+ {"from": 47, "to": 64, "title": "Payment and delivery",
+  "note": "Bank details and shipping terms, mostly placeholder values. Numbers such as `10.50` keep that exact spelling in the canonical text."},
+ {"from": 65, "to": 88, "title": "First line: the goods",
+  "note": "Five units. Each costs 10.00 EUR, at a rate of 18.94, so 189.40 EGP, giving `salesTotal` 947.00. A 7 percent discount of 66.29 leaves `netTotal` 880.71."},
+ {"from": 89, "to": 211, "title": "First line: its taxes",
+  "note": "One entry for each tax type `T1` to `T20`, each with an amount, a subtype and a rate. A sample made to show every type; a real line usually has far fewer."},
+ {"from": 212, "to": 358, "title": "Second line",
+  "note": "The same shape with seven units: `salesTotal` 662.90, a fixed discount of 10.00, `netTotal` 652.90, and again twenty taxes."},
+ {"from": 359, "to": 361, "title": "Sums of the lines",
+  "note": "Total discount (66.29 + 10.00), total sales (947.00 + 662.90) and net amount (880.71 + 652.90)."},
+ {"from": 362, "to": 443, "title": "Totals per tax type",
+  "note": "For each tax type, the sum of that tax over both lines. For `T1`: 272.07 + 205.47 = 477.54."},
+ {"from": 444, "to": 447, "title": "The grand total",
+  "note": "`totalAmount` is the two line totals (2969.89 + 2226.61) minus the `extraDiscountAmount` of 5.00. `totalItemsDiscountAmount` is 5.00 + 9.00."}
+],
+"quiz": [],
+"try": "Watch the tax package reproduce this sample's figures: `go test -run TestOfficialInvoiceSample -v ./internal/taxcalc`"
+}

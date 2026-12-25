@@ -1,0 +1,222 @@
+{
+ "path": "queue/runner_test.go",
+ "title": "Breaking the network on purpose",
+ "summary": "These tests run the runner against a fake table and a fake ETA, then make things go wrong: lost answers, refusals, rate limits, broken stores and cancellations. Most run twice, ordered and unordered. They show what the code promises; they say nothing about how the real ETA behaves.",
+ "before": [
+  "A **fake** is a small stand-in written for tests, here a table kept in memory and a transport that answers what the test says.",
+  "Read `queue/runner.go` alongside: each test guards one of its paths."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 17,
+   "title": "Imports and a fixed clock",
+   "note": "`now` is a fixed moment, so delays can be checked exactly.",
+   "go": "`package queue_test` is an outside view: only exported names are visible."
+  },
+  {
+   "from": 18,
+   "to": 43,
+   "title": "The fake table",
+   "note": "Rows live in a slice, with the last errors per row and a log of saves and ETA calls in order. `flying` is true while a fake request runs, and `idle` fails the test if the store is touched then.",
+   "why": "This is how the promise **the store is never called during a request** is enforced."
+  },
+  {
+   "title": "The fake table: listing rows",
+   "note": "`Due` gives pending rows, `ToPoll` everything sent and not invalid.",
+   "watch": "This fake is not a `Claimer`, so these tests show behaviour without claims. `claim_test.go` covers the rest.",
+   "from": 44,
+   "to": 64
+  },
+  {
+   "title": "The fake table: Save",
+   "note": "`Save` can be told to fail, refuses a cancelled context, and writes like a real table: body and UUID only when present.",
+   "why": "Refusing a cancelled context checks that the runner saves with `context.WithoutCancel`.",
+   "from": 65,
+   "to": 85
+  },
+  {
+   "from": 86,
+   "to": 108,
+   "title": "The fake ETA",
+   "note": "By default it accepts every document and gives it the UUID `U` plus the row ID. The hooks `submit` and `status` replace that. It records the IDs and bodies of every request.",
+   "go": "A function stored in a struct field is called like a method."
+  },
+  {
+   "from": 109,
+   "to": 141,
+   "title": "Submit, Status and Lookup",
+   "note": "`Submit` raises `flying`, logs, and answers. `lookupTransport` adds `Lookup`, turning the plain transport into a `Lookuper`.",
+   "why": "Keeping lookup in a separate type lets a test choose whether the runner can search ETA.",
+   "go": "`*transport` written without a field name is **embedding**: its methods become methods of `lookupTransport`."
+  },
+  {
+   "from": 142,
+   "to": 163,
+   "title": "setup and run",
+   "note": "`setup` makes `n` pending rows named `a`, `b`, `c`, with ready bodies, a fixed clock and no pacing. `run` does one pass and fails on an error.",
+   "go": "`t.Helper()` makes failure messages point at the caller's line."
+  },
+  {
+   "from": 164,
+   "to": 194,
+   "title": "Small assertions",
+   "note": "`want` compares one row's status, attempts, delay and first error code. `both` runs a test body as two subtests, unordered and ordered.",
+   "go": "`t.Run` starts a named **subtest**."
+  },
+  {
+   "from": 195,
+   "to": 200,
+   "title": "A ready-made ETA error",
+   "note": "Builds a `submit` hook that always answers with a given HTTP status and `Retry-After`."
+  },
+  {
+   "from": 201,
+   "to": 229,
+   "title": "The happy path",
+   "note": "One pass submits three rows in one request, a later one finds them valid, and a third sees them rejected. It checks the log order `save a, save b, save c, submit`.",
+   "why": "That order is the whole safety rule: record the attempt before the request. If it were reversed, a crash would lead to a duplicate."
+  },
+  {
+   "from": 230,
+   "to": 241,
+   "title": "Which poll answers count",
+   "note": "An empty answer and `submitted` leave the status alone; `valid` moves a cancelled row back, which happens when a cancellation is declined."
+  },
+  {
+   "from": 242,
+   "to": 277,
+   "title": "The lost answer",
+   "note": "The first request fails with `connection reset` after ETA got `a` and `b`. All three keep one attempt. In the next pass they are looked up, only `c` is resent, and its bytes are identical. A first send is never looked up.",
+   "why": "This is the failure the whole package is designed around: without it, `a` and `b` would be filed twice."
+  },
+  {
+   "from": 278,
+   "to": 290,
+   "title": "Six ways a lookup can fail",
+   "note": "Each case gives the lookup error, the code and delay the row must get. A 404 `APIError` counts as `auth`, because only `ErrNotFound` means not found.",
+   "go": "A slice of unnamed structs is the usual **table-driven test**: one body, many cases."
+  },
+  {
+   "from": 291,
+   "to": 318,
+   "title": "A failed lookup never condemns",
+   "note": "Row `b` already has attempts. It stays pending with 2. A failure that hits everyone holds all rows (unordered) or sends nothing (ordered). Otherwise ordered sends only `a`, unordered sends `a` and `c`."
+  },
+  {
+   "from": 319,
+   "to": 333,
+   "title": "Ordered waits for a row not yet due",
+   "note": "Row `b` is due in an hour. Unordered sends `a` and `c`; ordered stops before `b`.",
+   "why": "In a receipt chain, `c` names `b`, so it must not arrive first."
+  },
+  {
+   "from": 334,
+   "to": 352,
+   "title": "A bad batch is split",
+   "note": "ETA refuses any request containing `b` with 400 or 413. Four requests happen (the batch, then three singles), only `b` ends invalid, with 0 attempts.",
+   "why": "One bad document must not block the others, and a refusal delivers nothing, so it is not counted."
+  },
+  {
+   "from": 353,
+   "to": 377,
+   "title": "A table of request failures",
+   "note": "For each failure: the attempts and delay of the first row, whether the next batch is still tried, and the delay given to untried rows.",
+   "why": "These rows are the specification of `classify`. Note 429 leaves attempts at 0, while 503, 500 and a network error count 1."
+  },
+  {
+   "from": 378,
+   "to": 406,
+   "title": "Running the table",
+   "note": "With one document per request, the first request fails. Ordered: only one call ever. Unordered: a duplicate answer lets the others go, a refusal or rate limit puts them on hold, a server or network failure leaves them untouched."
+  },
+  {
+   "from": 407,
+   "to": 417,
+   "title": "Back-off doubles to a cap",
+   "note": "Eight failing passes give 1, 2, 4, 8, 16, 32 minutes, then 1 hour twice.",
+   "why": "Without the cap a long outage would push the next try days away."
+  },
+  {
+   "from": 418,
+   "to": 440,
+   "title": "Refused and missing rows",
+   "note": "ETA refuses `a` with a reason, accepts `c`, and says nothing about `b`. `a` is invalid, `b` waits as `missing`. Row `d`, in the next batch, goes in unordered mode and waits in ordered mode."
+  },
+  {
+   "from": 441,
+   "to": 462,
+   "title": "Count and byte limits",
+   "note": "A byte limit sized for exactly two documents, plus one document that is one byte too big alone. Then a count limit of 2 gives three requests for five rows.",
+   "why": "Off-by-one errors in this arithmetic would make ETA refuse whole requests."
+  },
+  {
+   "from": 463,
+   "to": 481,
+   "title": "Prepare: three outcomes",
+   "note": "`a` returns field errors, `c` a plain error, the others build. The request then fails with 500."
+  },
+  {
+   "from": 482,
+   "to": 503,
+   "title": "Prepare: what must follow",
+   "note": "`a` is invalid, `c` is deferred with `prepare_failed`, `b`'s body is saved. `d` is sent only in unordered mode. On the retry `b` is **not** built again: the stored bytes are sent.",
+   "why": "Rebuilding after a possible delivery would produce a different document under the same row."
+  },
+  {
+   "from": 504,
+   "to": 536,
+   "title": "Poll failures",
+   "note": "429 and 401 stop after one call and defer all rows. 404, 500 and a network error affect one row each, so three calls. A second run shows none is asked before its retry time."
+  },
+  {
+   "from": 537,
+   "to": 557,
+   "title": "Poll limit and pacing",
+   "note": "Three of four rows are polled with measurable gaps. Then an hour-long gap with a 20 millisecond deadline: the pass returns `DeadlineExceeded` instead of sleeping.",
+   "why": "Shutting down must not wait for the pacing timer."
+  },
+  {
+   "from": 558,
+   "to": 577,
+   "title": "One pass at a time",
+   "note": "The fake request blocks until told to continue. A second `RunOnce` meanwhile gets `ErrBusy`.",
+   "go": "`go func(){}()` starts a goroutine (a lightweight thread). A **channel** made with `make(chan ...)` lets them signal each other: `close` releases whoever waits on `<-`."
+  },
+  {
+   "from": 578,
+   "to": 602,
+   "title": "Store failure and cancellation",
+   "note": "Failing store: nothing is sent. Cancelled during the request: the attempt stays recorded and nothing else is written. Cancelled after the answer arrived: the answer is still saved.",
+   "why": "Each case closes a way to either send something unrecorded or lose an answer you already had."
+  },
+  {
+   "from": 603,
+   "to": 616,
+   "title": "A refusal after an earlier send: the cases",
+   "note": "Three kinds of refusal (inside the answer, 400, 413) combined with three lookup results.",
+   "why": "A refusal of a resent row may only mean ETA already has it."
+  },
+  {
+   "from": 617,
+   "to": 654,
+   "title": "Lookup decides",
+   "note": "The first lookup says not found, so the row is resent and refused. The second lookup decides: found gives `valid`, absent gives `invalid`, unknown leaves it pending with 2 attempts. A 400 or 413 is not counted.",
+   "why": "Without the second lookup, a document ETA holds as valid would be shown to you as invalid."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Which check shows that the attempt is recorded before the request?",
+   "options": [
+    "The backoff sequence",
+    "The log order save a, save b, save c, submit a,b,c",
+    "The ErrBusy test",
+    "The byte limit test"
+   ],
+   "answer": 1,
+   "why": "`TestSubmitThenPoll` compares the order of saves and requests."
+  }
+ ],
+ "try": "Watch the lost-answer and split-batch tests: `go test -run 'TestLookupBeforeResending|TestBadBatchIsResentOneByOne' -v ./queue/`"
+}

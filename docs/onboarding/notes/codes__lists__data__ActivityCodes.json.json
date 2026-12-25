@@ -1,0 +1,17 @@
+{
+ "path": "codes/lists/data/ActivityCodes.json",
+ "title": "Business activity codes",
+ "summary": "A JSON array of 435 objects with `code` (four digits), `Desc_en` and `Desc_ar`. An activity code says what kind of business a taxpayer runs, and the issuer's activity code goes on its documents.",
+ "before": [],
+ "segments": [
+  {"from": 1, "to": 6, "title": "The shape of one entry",
+   "note": "Code `0111`, growing cereals and other crops, with its Arabic description."},
+  {"from": 7, "to": 2171, "title": "The list",
+   "note": "One object per activity, from farming onwards. Keep codes as text: many start with a zero (`0112`, rice growing), which a number would lose.",
+   "watch": "The order is nearly but not strictly by code, so do not rely on it for searching."},
+  {"from": 2172, "to": 2177, "title": "The last entry",
+   "note": "`9900`, organisations and bodies outside the region, and the closing bracket."}
+ ],
+ "quiz": [],
+ "try": "`grep -n -A2 '\"0112\"' codes/lists/data/ActivityCodes.json`"
+}

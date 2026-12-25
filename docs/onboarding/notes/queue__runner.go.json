@@ -1,0 +1,827 @@
+{
+ "path": "queue/runner.go",
+ "title": "The dispatcher: sending without sending twice",
+ "summary": "This is the engine of the queue line. `Runner` takes the rows your application stored, builds the missing documents, sends them to ETA in batches and follows their status. Almost every line is about one danger: a request can reach ETA while you never hear the answer, and a careless retry would file the same document twice.",
+ "before": [
+  "Read `queue/queue.go` first: it defines `Item` (one row), `Update` (what gets written), `Store`, `Claimer`, `Transport` and `Lookuper`.",
+  "A **pass** is one run of `RunOnce`, `Submit` or `Refresh`, from start to finish.",
+  "`Attempts` counts sends that may have reached ETA. Above zero on a pending row means: ask ETA before sending again.",
+  "A **claim** is a temporary lock on one row, stored in your table, so two processes do not work on it at once."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 13,
+   "title": "Imports",
+   "note": "Only the standard library plus the root `eta` package, which supplies `eta.APIError` (an answer from ETA that reports a problem) and `eta.FieldError` (one problem with one field).\n\n`crypto/rand` is here to name each pass with an unguessable random string, and `sync` to stop two passes running in one Runner.",
+   "why": "The queue knows nothing about invoices or receipts. It talks to them through the `Transport` interface, so a receipts program does not have to link the invoice signing code.",
+   "go": "`import` lists the packages a file uses. An unused import is a compile error in Go."
+  },
+  {
+   "from": 14,
+   "to": 25,
+   "title": "The Runner: its two parts and the builder",
+   "note": "A `Runner` is the thing you call on a timer. `Store` is your table, `Transport` is the path to ETA.\n\n`Prepare` is optional. For a row that has no body yet, it builds (and for invoices signs) the document. If it returns `eta.FieldErrors` the row itself is wrong and becomes `Invalid`. Any other error only puts the row off.",
+   "why": "Problems that are not about one row, such as a broken signer, must be wrapped in `queue.Hold`. Otherwise every row would call the signer again, and a USB token locks itself after a few wrong PINs. `TestHold` shows one call per pass instead of one per row.",
+   "go": "A `struct` groups named fields. A field can hold a function: `func(context.Context, Item) ([]byte, error)` is a type like any other. `context.Context` carries cancellation and deadlines, and `[]byte` is a list of bytes, here the finished document.",
+   "lines": {
+    "17": "Your database table, seen through three methods.",
+    "18": "Invoices or receipts, whichever transport you plug in.",
+    "25": "nil is allowed if every row already has its body."
+   }
+  },
+  {
+   "from": 26,
+   "to": 35,
+   "title": "Two switches: Ordered and RebuildUnsent",
+   "note": "`Ordered` is for receipts. Each receipt names the previous one, so they form a **chain** and must arrive in that order. The runner then stops at the first row it cannot send, like a single-lane road behind a stopped car.\n\n`RebuildUnsent` lets `Prepare` build a row again while `Attempts` is zero, so a document that waited can get a new issue time and new settings.",
+   "why": "Rebuilding is only safe while no send can have reached ETA. After that, a new version would be a second document next to the one ETA may already hold. `TestRebuildUnsent` shows the row with one attempt keeping its bytes while the others are rebuilt.",
+   "watch": "`RebuildUnsent` is refused together with `Ordered`, and it needs `Prepare`. It is also only safe if nothing outside the runner ever sends these rows."
+  },
+  {
+   "from": 36,
+   "to": 46,
+   "title": "Claim length and size limits",
+   "note": "`ClaimFor` is how long a claim lasts (10 minutes by default). `Limits` can override how many documents and bytes one request may carry. `DueLimit` and `PollLimit` cap how much work one pass takes.",
+   "why": "A claim must outlive the slowest request. If it runs out while a request is in flight, another process may take the row and send it before ETA can report the first send.",
+   "watch": "The claim is deliberately **left to run out**, not released, when a request was made and the result could not be saved. `TestUnsavedSendWaitsForTheClaimToExpire` shows that this gives ETA time before anyone looks the document up.",
+   "lines": {
+    "44": "How many pending rows one pass loads.",
+    "45": "How many status questions one pass asks."
+   }
+  },
+  {
+   "from": 47,
+   "to": 58,
+   "title": "Timing knobs and private state",
+   "note": "The delays say how long a row waits after each kind of trouble. `Now` lets tests supply a fake clock. The two lower-case fields are private: `mu` allows only one pass at a time, and `lastCall` remembers when ETA was last asked about a document.",
+   "go": "A `sync.Mutex` (mutual exclusion lock) lets one holder in at a time. In Go, a name starting with a lower-case letter is visible only inside its own package. `time.Duration` is a length of time counted in nanoseconds.",
+   "lines": {
+    "48": "Gap between status and lookup calls, so ETA is not hammered.",
+    "50": "Long, because a person has to fix credentials or settings.",
+    "51": "Back-off means waiting longer after each failure in a row."
+   }
+  },
+  {
+   "from": 59,
+   "to": 72,
+   "title": "The clock and the first default helper",
+   "note": "`now` returns the fake time if a test set one, else the real time.\n\n`orDefault` implements the rule used by settings where you may switch something off: zero means **use the default**, a negative value means **none**, which becomes zero.",
+   "why": "Without the difference, you could not ask for no pacing: `StatusInterval: -1` in the tests means no waiting at all, while leaving the field empty keeps 500 ms.",
+   "go": "`(r *Runner)` before the name makes this a **method** on a pointer to a Runner. `[T int | time.Duration]` is a **type parameter** (generics): the same function works for both types. `max` is a built-in."
+  },
+  {
+   "from": 73,
+   "to": 80,
+   "title": "The second default helper",
+   "note": "`positive` is stricter: anything zero or below becomes the default. It is used where zero makes no sense, such as a claim length or a batch size.",
+   "why": "A batch limit of 0 or a claim of 0 minutes would either send nothing or protect nothing."
+  },
+  {
+   "from": 81,
+   "to": 85,
+   "title": "Ask the transport for its limits",
+   "note": "If the transport also implements `Limiter`, start from the limits it declares.",
+   "go": "`x, ok := value.(Interface)` is a **type assertion**: it asks whether the value also has those methods. This is how Go does optional abilities.",
+   "lines": {
+    "83": "ok is false for a transport without Limits(), and l stays all zeros."
+   }
+  },
+  {
+   "from": 86,
+   "to": 99,
+   "title": "Your overrides, then the defaults",
+   "note": "Any positive field set on the Runner wins over the transport. Whatever is still unset gets a default: 100 documents, 1,500,000 bytes, and 64 bytes of **envelope** (the JSON wrapped around the documents in one request).",
+   "why": "Each field is overridden on its own, so lowering only `Count` does not throw away the transport's byte limit.",
+   "go": "Underscores in numbers such as `1_500_000` are only for reading."
+  },
+  {
+   "from": 100,
+   "to": 108,
+   "title": "Exponential back-off",
+   "note": "Starting at one minute, the wait doubles for each earlier attempt: 1, 2, 4, 8 and so on, never above one hour.",
+   "why": "When ETA or your network is down, retrying every minute for hours adds load and noise. `TestBackoffIsExponentialAndCapped` walks through the sequence to the cap.",
+   "lines": {
+    "103": "Stops doubling once at the top, so a huge attempt count cannot overflow the number.",
+    "106": "min caps the last doubling, for example 64 minutes down to 60."
+   }
+  },
+  {
+   "from": 109,
+   "to": 117,
+   "title": "What a failure means",
+   "note": "Raw errors are turned into this small record: a code to store on the row, how long to wait, what kind of answer ETA gave, and the key question: **was it certainly not delivered?**",
+   "why": "`undelivered` decides whether `Attempts` goes up. If it goes up wrongly, you pay an extra lookup. If it stays zero wrongly, the next pass resends without asking, which risks a duplicate."
+  },
+  {
+   "from": 118,
+   "to": 126,
+   "title": "Two questions about a failure",
+   "note": "`holdsAll` is true for refused access and for being told to slow down: the next row would get the same answer. `rowFault` is true for a 400 (bad request) or 413 (too large), which may be caused by one single bad document.",
+   "why": "A `holdsAll` failure stops the pass from hammering ETA with requests that must fail. A `rowFault` failure makes the runner split the batch to find the culprit, so one bad row does not sink its 99 neighbours."
+  },
+  {
+   "from": 127,
+   "to": 137,
+   "title": "Classify: network errors and rate limits",
+   "note": "If the error is not an `eta.APIError`, ETA never answered (or we could not read it). The code is `unavailable` with no fixed delay, so back-off applies, and the request **may** have arrived.\n\nA rate limit waits for the `Retry-After` time ETA sent, or `RetryDelay`. It counts as not delivered only for status 429 (too many requests) or when the answer was to the login request.",
+   "why": "The kind `rate_limited` also covers status 503, which does not promise the request was ignored. `TestSubmissionFailures` shows 429 leaving `Attempts` at 0 and 503 raising it to 1.",
+   "go": "`errors.As` looks through wrapped errors for one of a given type and, if found, fills the variable.",
+   "lines": {
+    "131": "Zero delay and undelivered false: the cautious reading.",
+    "137": "ae.Token means the identity service refused the login, so the documents were never sent."
+   }
+  },
+  {
+   "from": 138,
+   "to": 143,
+   "title": "Classify: duplicate, server error, refusal",
+   "note": "**Duplicate** means ETA thinks it saw this before, so it stays counted. **Server error** (5xx or timeout) counts too, unless it came from the login request. **400 or 413** means ETA rejected the request itself: nothing was taken.",
+   "why": "After a server error nobody knows whether the documents were stored before the server failed. Counting the attempt forces a lookup first."
+  },
+  {
+   "from": 144,
+   "to": 152,
+   "title": "Classify: everything else is your settings",
+   "note": "Wrong credentials, missing rights, a 404 and the like are treated as `auth`: a configuration problem, never a reason to mark a row invalid. If the status is not a 4xx at all (for example a redirect), the code says `unavailable` instead, with the same long delay.",
+   "why": "Marking rows `Invalid` because a password expired would destroy good documents. `TestSubmissionFailures` shows 401, 403 and 404 leaving every row pending."
+  },
+  {
+   "from": 153,
+   "to": 156,
+   "title": "An error as a field error",
+   "note": "Rows store problems as a list of `eta.FieldError`. This wraps any error in such a list with a code from `queue.go`."
+  },
+  {
+   "from": 157,
+   "to": 166,
+   "title": "The notebook of one pass",
+   "note": "A `pass` holds everything that only lives during one run: the context, the report being filled, and the claims. `owner` is a fresh random string per pass, which is what your table stores next to a claimed row.",
+   "why": "A new owner per pass means a claim left behind by an earlier pass (even of the same Runner) is treated as somebody else's until it expires.",
+   "go": "`map[string]bool` is a lookup table from text to true or false, here used as a set of row IDs."
+  },
+  {
+   "from": 167,
+   "to": 173,
+   "title": "Rows in the air",
+   "note": "`sending` is the set of rows handed to `Transport.Submit` whose outcome is not saved yet. `direct` marks a `Submit` call. `lost` remembers that some claim disappeared after a request.",
+   "why": "Releasing the claim of a row that may be arriving at ETA right now would invite another process to resend it. `TestUnsavedSendWaitsForTheClaimToExpire` depends on `sending`."
+  },
+  {
+   "from": 174,
+   "to": 180,
+   "title": "Until when a claim holds",
+   "note": "Now plus `ClaimFor`. Without a `Claimer` there are no claims, so it returns the zero time.",
+   "why": "A zero `ClaimUntil` keeps the `Update` free of claim fields for plain stores, which `TestNoClaimFieldsWithoutAClaimer` checks."
+  },
+  {
+   "from": 181,
+   "to": 189,
+   "title": "Claim: the easy cases",
+   "note": "Without a `Claimer` the answer is always yes. A row this pass already claimed answers no, so the same ID listed twice is worked on once.",
+   "lines": {
+    "185": "The row as given, not reloaded.",
+    "188": "Already handled in this pass."
+   }
+  },
+  {
+   "title": "Claim the row and use the fresh copy",
+   "note": "The store takes the row atomically (all at once, so two callers cannot both win) and returns it **as it is now**. That fresh copy replaces the one from the list, which may be minutes old.",
+   "why": "Another process may have sent or deferred the row since it was listed. Acting on the old copy could send it again. `TestClaimedRowIsUsedAsItIsNow` feeds a stale list and shows nothing wrong is sent.",
+   "watch": "`ok` false is not an error. It means the row is not for us: taken, or no longer pending.",
+   "from": 190,
+   "to": 198,
+   "lines": {
+    "198": "Kept in order so release gives them back in the same order."
+   }
+  },
+  {
+   "title": "Tidy the fresh row",
+   "note": "Remember the claim, make sure the returned row has its ID and a status, and say yes.",
+   "from": 199,
+   "to": 205,
+   "lines": {
+    "199": "A store that leaves ID empty in its answer still works."
+   }
+  },
+  {
+   "from": 206,
+   "to": 214,
+   "title": "Release: which claims to give back",
+   "note": "At the end of sending, every claim not already ended by a save is returned, **except** rows still marked `sending`.",
+   "why": "Rows skipped or stopped behind would otherwise stay locked for 10 minutes. `TestUnusedClaimsAreReleased` lists which claims are kept: only those whose request was made and not recorded.",
+   "lines": {
+    "211": "Skip what a Save already ended, and what may be on its way to ETA."
+   }
+  },
+  {
+   "from": 215,
+   "to": 222,
+   "title": "Release even after cancellation",
+   "note": "Each claim is released with a context that cannot be cancelled. A claim that is already gone is not an error. Other failures are collected and returned together.",
+   "why": "When your program is shutting down, the context is already cancelled. Using it would fail every release and leave rows locked. The `cancelled in Prepare` case of `TestUnusedClaimsAreReleased` shows them freed.",
+   "go": "`context.WithoutCancel` keeps a context's values but drops its cancellation. `errors.Join` merges several errors into one and returns nil when there are none."
+  },
+  {
+   "from": 223,
+   "to": 235,
+   "title": "A lost claim after a request",
+   "note": "`lost` recognises `ErrClaimLost`. `after` is used once a request has been made: a lost row is noted in the report and swallowed, so the loop goes on saving the answers of the other rows.",
+   "why": "One stolen row must not throw away ETA's answers for the other 99. `TestClaimLostAfterSending` checks that they are saved and the loss is reported.",
+   "go": "`errors.Is` asks whether an error is, or wraps, a specific value."
+  },
+  {
+   "from": 236,
+   "to": 245,
+   "title": "Save: never write a row that is not yours",
+   "note": "`save` is the only road to `Store.Save`. It stamps the time. If this pass holds the claim, it adds its `Owner` so the store can refuse a stale write. If there is a `Claimer` and a pending row is **not** claimed, it does not call the store at all.",
+   "why": "A write without an owner comes from polling and may overwrite anything that is not pending. A pending row may be in another process's hands.",
+   "go": "A `switch` with no value picks the first `case` whose condition is true.",
+   "lines": {
+    "244": "%w wraps the error so lost() can still recognise it."
+   }
+  },
+  {
+   "from": 246,
+   "to": 255,
+   "title": "Save: write, then update the claim notes",
+   "note": "The write ignores cancellation. If the store says the claim is lost, the pass forgets it. On success the row is no longer in the air, and if `ClaimUntil` was zero the write also released the claim.",
+   "why": "An answer already received from ETA is precious. Dropping it because the context ended would force a needless lookup, or for a transport without `Lookup`, a resend. The third part of `TestStoreFailureAndCancellation` shows the answer being stored.",
+   "watch": "If the save **fails**, the row stays in `sending`, so `release` leaves its claim to expire. That is on purpose."
+  },
+  {
+   "from": 256,
+   "to": 261,
+   "title": "Record the change",
+   "note": "If the status moved, add it to the report so your application can react, for example by notifying someone."
+  },
+  {
+   "from": 262,
+   "to": 274,
+   "title": "Two common writes: later and invalid",
+   "note": "`later` keeps the status, sets when to try again and why. `invalid` ends the row. A deferral is counted unless the claim was lost.",
+   "why": "Deferring instead of failing is what lets the queue survive an outage: the row stays pending and comes back by itself."
+  },
+  {
+   "from": 275,
+   "to": 288,
+   "title": "Pacing the questions",
+   "note": "Before each status or lookup call, wait until the gap since the previous one has passed. The wait ends early if the context is cancelled, and that error is returned.",
+   "why": "Without the gap, a pass over many rows fires requests as fast as it can and earns a rate limit. Without the context case, shutdown would hang for the whole gap. `TestPollLimitAndPacing` checks both.",
+   "go": "`select` waits for whichever **channel** delivers first. A channel is a pipe between goroutines (Go's lightweight threads). `t.C` fires when the timer ends, `ctx.Done()` when the context is cancelled. `defer` runs a call when the function returns.",
+   "watch": "Pacing uses the real clock (`time.Now`), not `r.Now`, so a fake test clock does not freeze or skip the wait."
+  },
+  {
+   "from": 289,
+   "to": 301,
+   "title": "RunOnce: take the lock",
+   "note": "The main entry point: send what is due, then poll. Trouble with ETA or the network lands in the `Report`. The returned `error` is only for your side: store failure, cancelled context, bad configuration, or `ErrBusy`.",
+   "why": "An ETA outage is normal and handled row by row. A broken database is not, and you should hear about it.",
+   "go": "Go returns errors as ordinary values, and a function can return two things. `defer r.mu.Unlock()` releases the lock on every way out.",
+   "watch": "The lock protects one Runner only. Two processes, or two Runners, need a `Claimer` store."
+  },
+  {
+   "from": 302,
+   "to": 306,
+   "title": "RunOnce: the sending half",
+   "note": "Load up to 500 pending rows and send them. `blocked` comes back true when ETA refused access or asked to slow down.",
+   "lines": {
+    "302": "r.Store.Due is passed as a function value; load calls it."
+   }
+  },
+  {
+   "from": 307,
+   "to": 319,
+   "title": "RunOnce: the polling half",
+   "note": "Unless blocked, ask the store which rows to check, keep the ones that are not pending and whose wait is over, and poll at most `PollLimit` of them.",
+   "why": "Polling while rate limited would only add to the limit. Rows still waiting for their retry time must not be asked again, which `TestPollFailures` checks.",
+   "go": "`items[:0:0]` is an empty **slice** (a resizable list view) with no spare room, so `append` makes a new array and never overwrites the store's list."
+  },
+  {
+   "from": 320,
+   "to": 325,
+   "title": "RunOnce: report a cancelled context",
+   "note": "Even if nothing else failed, a context that ended during the pass is returned as the error, so you know the pass may be incomplete. The report is returned either way."
+  },
+  {
+   "title": "Submit: send these rows now",
+   "note": "`Submit` sends just the rows you name, ignoring their retry time. It is for the moment right after you insert a row, when you do not want to wait for the timer. It is refused on an ordered runner.",
+   "why": "On a receipt chain, sending one chosen row could overtake an older one that is still waiting.",
+   "go": "`items ...Item` is a **variadic** parameter: pass any number of items.",
+   "from": 326,
+   "to": 339
+  },
+  {
+   "title": "Submit needs claims",
+   "note": "Take the pass lock and arrange to release it. A store without `Claimer` is refused. `direct` marks that retry times are to be ignored, and duplicate IDs are dropped.",
+   "why": "`Submit` receives rows you loaded earlier, maybe already sent since. Claiming re-reads each one. Without that, an outdated copy could be sent twice. `TestSubmitTheseRows` passes the same stale item again and nothing is sent.",
+   "from": 340,
+   "to": 352,
+   "go": "`[]Item` declared with `var` starts as nil, and `append` works on a nil slice."
+  },
+  {
+   "from": 353,
+   "to": 359,
+   "title": "Submit: run the sending half",
+   "note": "The same `send` as `RunOnce`. The `blocked` answer is ignored (`_`) because there is no polling to skip."
+  },
+  {
+   "title": "Refresh: ask about these rows",
+   "note": "The polling half for rows you choose, for example when a user presses refresh. Pending rows are filtered out: they have not been accepted, so there is nothing to ask.",
+   "why": "Polling takes no claim, so it must never write a pending row, which another process might be sending. `TestRefreshTheseRows` shows the pending row untouched.",
+   "from": 360,
+   "to": 369
+  },
+  {
+   "title": "Refresh: leave pending rows out",
+   "note": "Keep only rows that have a status other than pending.",
+   "from": 370,
+   "to": 375
+  },
+  {
+   "from": 376,
+   "to": 382,
+   "title": "Refresh: poll and return",
+   "note": "Poll the filtered rows and report. As in `RunOnce`, an ended context becomes the error."
+  },
+  {
+   "from": 383,
+   "to": 393,
+   "title": "begin: check, then lock",
+   "note": "Every entry point starts here. A missing store or transport, or an impossible `RebuildUnsent` setup, fails at once. Then the pass lock is taken.",
+   "why": "`TryLock` returns immediately instead of waiting. If your timer fires while a slow pass runs, you get `ErrBusy` rather than a growing queue of waiting calls. `TestOneRunAtATime` and `TestOnePassAtATime` show it.",
+   "watch": "`begin` returns with the lock held. The **caller** unlocks it."
+  },
+  {
+   "from": 394,
+   "to": 401,
+   "title": "begin: set up claims if the store can",
+   "note": "If the store is also a `Claimer`, give this pass a random owner name and the two claim sets.",
+   "go": "`&pass{...}` creates a struct and gives a pointer to it. `rand.Text()` from `crypto/rand` returns a random string."
+  },
+  {
+   "from": 402,
+   "to": 412,
+   "title": "Load rows",
+   "note": "A small wrapper: do not call the store if the context already ended, and label store errors with what was being loaded."
+  },
+  {
+   "from": 413,
+   "to": 424,
+   "title": "send: always release on the way out",
+   "note": "`send` submits rows. The deferred function releases unused claims on every exit path, and adds any release error to the result.",
+   "why": "There are many `return` statements below. Without `defer`, one forgotten path would leave rows locked.",
+   "go": "Named results (`blocked bool, err error`) are variables that a deferred function can still change after `return`."
+  },
+  {
+   "from": 425,
+   "to": 429,
+   "title": "send: gather what is ready",
+   "note": "`collect` does the careful work of claiming, looking up and building. It hands back the rows to send, in order."
+  },
+  {
+   "from": 430,
+   "to": 438,
+   "title": "send: start packing batches",
+   "note": "Rows are packed into **batches**, one per request. `size` starts at the envelope, and each further document adds its bytes plus one for the comma between documents.",
+   "lines": {
+    "437": "A comma only between documents, so not before the first."
+   }
+  },
+  {
+   "from": 439,
+   "to": 449,
+   "title": "send: close a full batch",
+   "note": "If adding the row would break the count or byte limit, close the current batch and start a new one with this row. The last batch is added after the loop.",
+   "why": "A request over ETA's limit is refused whole, so every document in it would be delayed. `TestLimitsByCountAndBytes` checks both limits to the exact byte.",
+   "watch": "A single oversized document cannot happen here: `collect` already marked it `Invalid`."
+  },
+  {
+   "from": 450,
+   "to": 458,
+   "title": "send: one batch at a time",
+   "note": "Take the first batch off the list and submit it. A store error or cancellation ends the pass at once.",
+   "why": "Sending on after the database stopped working would mean sends nobody can record."
+  },
+  {
+   "from": 459,
+   "to": 469,
+   "title": "send: after a bad batch, go one by one",
+   "note": "`split` means ETA refused a batch with 400 or 413. The rows are resent as batches of one, ahead of the other batches. If `stop` is also set (ordered mode, a claim was lost), only the rows before the lost one are sent and everything later is dropped.",
+   "why": "One bad document would otherwise block the good ones forever. `TestBadBatchIsResentOneByOne` sees four requests and only the bad row invalid.",
+   "go": "`out.resend[i : i+1]` is a one-element slice of the same list. `singles...` spreads a slice into `append`."
+  },
+  {
+   "from": 470,
+   "to": 473,
+   "title": "send: the request worked",
+   "note": "Go on to the next batch, unless ordered mode says stop: a claim was lost, or some row of this batch was put off.",
+   "why": "In a receipt chain, a later receipt must not arrive while an earlier one still waits. `TestRowsMissingFromAnswerAndRefused` shows `d` held back behind the missing `b`.",
+   "watch": "A row ETA simply **refused** does not set `deferred`, so later receipts still go. Rows in the same batch also go together, whatever happens to one of them.",
+   "lines": {
+    "471": "`&&` binds tighter than `||`: stop, or (deferred and ordered)."
+   }
+  },
+  {
+   "from": 474,
+   "to": 484,
+   "title": "send: a failure that hits everyone",
+   "note": "Refused access or a rate limit: stop sending and report `blocked`. Unordered rows in the remaining batches get the same delay and reason. In ordered mode they are left alone, because the first deferred row already blocks them.",
+   "why": "Without the delay, the next pass would send those rows immediately into the same refusal. `TestSubmissionFailures` checks row `c` is held with the same delay.",
+   "lines": {
+    "478": "Attempts unchanged: these were never sent."
+   }
+  },
+  {
+   "from": 485,
+   "to": 491,
+   "title": "send: other failures",
+   "note": "A network or server failure ends sending (the next request would likely fail too), and so does any failure in ordered mode. In both cases the pass still polls. What remains is a failure such as **duplicate** in unordered mode: the loop continues with the next batch.",
+   "why": "The `500` and `network` cases of `TestSubmissionFailures` show the last row untouched, and `duplicate` shows all three batches tried.",
+   "watch": "The unsent rows are not deferred here. They stay due, and their claims are released."
+  },
+  {
+   "from": 492,
+   "to": 503,
+   "title": "collect: who is eligible",
+   "note": "`collect` turns listed rows into rows ready to send. `wanted` is the eligibility test: pending (or blank status), and due, unless `Submit` asked directly. `held` will remember that `Prepare` reported a problem affecting every row.",
+   "go": "A function assigned to a variable inside another function is a **closure**: it can read `p` and `now` from around it.",
+   "lines": {
+    "498": "canLookup is false for a transport that cannot search ETA."
+   }
+  },
+  {
+   "from": 504,
+   "to": 517,
+   "title": "collect: skip before claiming",
+   "note": "For a normal pass, cheaply skip rows that are not pending or not yet due. In ordered mode a row that is not due ends the list.",
+   "why": "Claiming rows you will not use wastes store calls and locks them against others. Ending the list is what keeps receipts in order: `TestOrderedStopsAtRowNotDue`.",
+   "watch": "A non-pending row is skipped with `continue` even in ordered mode: it is finished with sending, so it cannot be overtaken.",
+   "go": "`break` leaves the loop, `continue` moves to the next item.",
+   "lines": {
+    "508": "Submit's items carry only an ID, so nothing can be judged yet."
+   }
+  },
+  {
+   "from": 518,
+   "to": 524,
+   "title": "collect: nothing to build while held",
+   "note": "Once `Prepare` said **hold**, rows that still need building and were never sent are passed over without claiming.",
+   "why": "Calling a broken signer for every row is what `Hold` exists to prevent. `TestHold` shows row `c` left completely untouched."
+  },
+  {
+   "from": 525,
+   "to": 535,
+   "title": "collect: claim, then judge again",
+   "note": "Claim the row and check `wanted` a second time on the fresh copy. Not ours, or no longer eligible: skip it, or in ordered mode stop.",
+   "why": "The row may have changed between listing and claiming. In ordered mode a row held by another process must stop the list, or a later receipt would pass it. `TestOtherClaimsAreLeftAlone` shows that in ordered mode `r002` is not sent past a claimed `r001`.",
+   "lines": {
+    "535": "A blank status is normalised so later writes say pending."
+   }
+  },
+  {
+   "title": "collect: might it already be there?",
+   "note": "`Attempts` above zero means an earlier send may have arrived: the program crashed, the connection dropped, or ETA answered badly. If the transport can look up, wait the pacing gap first.",
+   "watch": "If the transport is not a `Lookuper`, this whole step is skipped and the row is simply sent again.",
+   "from": 536,
+   "to": 539
+  },
+  {
+   "title": "collect: the crash and lost-answer path",
+   "note": "**Ask ETA first**. If ETA has the document, record that and do not send it. If recording fails only because the claim was lost, carry on (ordered: stop with the rows gathered so far).",
+   "why": "This is the heart of the package. Without the lookup, every lost answer would become a second copy of a tax document. `TestLookupBeforeResending` loses the answer for `a`, `b`, `c`, finds `a` and `b` at ETA and resends only `c`, with identical bytes.",
+   "from": 540,
+   "to": 550
+  },
+  {
+   "from": 551,
+   "to": 554,
+   "title": "collect: only ErrNotFound means resend",
+   "note": "A clear **ETA does not have it** falls through to sending. A cancelled context ends the pass.",
+   "why": "`ErrNotFound` is the only answer that proves resending is safe. A timeout or a 404 status does not.",
+   "go": "An empty `case` does nothing and leaves the `switch`; Go does not fall into the next case."
+  },
+  {
+   "from": 555,
+   "to": 563,
+   "title": "collect: the lookup itself failed",
+   "note": "We still do not know whether ETA has it, so the row is deferred with its `Attempts` kept. It is never marked invalid and never sent.",
+   "why": "`TestFailedLookupNeverInvalidates` runs six kinds of failed lookup and the row is pending after each.",
+   "lines": {
+    "557": "Refused access and rate limits keep their own code and delay.",
+    "558": "A network error has no delay, so RetryDelay applies; a 400 keeps its 15 minutes."
+   }
+  },
+  {
+   "from": 564,
+   "to": 570,
+   "title": "collect: refused while looking up, part 1",
+   "note": "If the lookup failure hits everyone, nothing will be sent in this pass. In unordered mode the rows already gathered are deferred too.",
+   "why": "They would otherwise be due again immediately and meet the same refusal."
+  },
+  {
+   "from": 571,
+   "to": 581,
+   "title": "collect: refused while looking up, part 2",
+   "note": "The rows not yet visited are claimed one by one, so their deferral can be written safely.",
+   "why": "`save` never writes a pending row without a claim. Rows held by another process are left exactly as they are, which `TestOtherClaimsAreLeftAlone` proves for `r002`.",
+   "watch": "`ok` and `rest` here are new variables inside the loop, separate from the outer ones."
+  },
+  {
+   "from": 582,
+   "to": 589,
+   "title": "collect: defer them and stop",
+   "note": "Each claimed row gets the same delay and reason. Then return nothing to send and `blocked` true, so the pass does not poll either.",
+   "lines": {
+    "588": "nil ready list: even rows gathered before the failure are not sent."
+   }
+  },
+  {
+   "from": 590,
+   "to": 595,
+   "title": "collect: a failed lookup in ordered mode",
+   "note": "For a failure that concerns only this row, ordered mode sends the rows before it and stops. Unordered mode moves on to the next row.",
+   "why": "The `stopped at a failed lookup` case of `TestUnusedClaimsAreReleased` shows `r000` sent and `r002` waiting behind `r001`."
+  },
+  {
+   "from": 596,
+   "to": 603,
+   "title": "collect: does this row need building?",
+   "note": "Build if there is no body, or if `RebuildUnsent` applies to a never-sent row. If `Prepare` is on hold and the row has no body, it cannot be sent.",
+   "why": "While held, `rebuild` is false, so rows that already have a body are sent as stored. The `Held` part of `TestRebuildUnsent` checks that.",
+   "watch": "A row with `Attempts` above zero is **never** rebuilt: ETA may hold the old bytes."
+  },
+  {
+   "from": 604,
+   "to": 610,
+   "title": "collect: call Prepare",
+   "note": "Assume failure first: with no `Prepare`, a row without body gets that error. Otherwise build it, and treat an empty result as an error.",
+   "why": "Sending an empty body would get the request refused and confuse the split logic.",
+   "go": "`body, err := []byte(nil), errors.New(...)` declares two variables at once."
+  },
+  {
+   "from": 611,
+   "to": 623,
+   "title": "collect: the document itself is wrong",
+   "note": "`held` is decided first. If it is not a hold and the error is `eta.FieldErrors`, the row becomes `Invalid` with those problems and the loop continues.",
+   "why": "Retrying a document with a missing field would fail forever. But field errors wrapped inside a `Hold` must **not** kill the row, which is why `!held` is checked. `TestHold` wraps field errors in a hold on purpose.",
+   "watch": "An invalid row does not stop an ordered chain."
+  },
+  {
+   "from": 624,
+   "to": 631,
+   "title": "collect: cancelled or failed Prepare",
+   "note": "If the context ended, return that and write nothing: the failure is probably just the cancellation. Otherwise report it and choose the code `held` or `prepare_failed`.",
+   "why": "Deferring every row because your program is shutting down would delay good documents by 15 minutes."
+  },
+  {
+   "from": 632,
+   "to": 641,
+   "title": "collect: defer and keep the new body",
+   "note": "A failed build waits `AuthDelay` (15 minutes), since a person usually has to act. Ordered mode stops here. On success the new body goes into the row, in memory only for now.",
+   "why": "The body is written to the store in `submit`, together with the attempt, just before the send.",
+   "lines": {
+    "640": "Not saved yet."
+   }
+  },
+  {
+   "from": 642,
+   "to": 654,
+   "title": "collect: too large, or ready",
+   "note": "A document that cannot fit even alone in a request is marked `Invalid` with `too_large`. Everything else joins the ready list.",
+   "why": "It would be refused on every attempt. `TestLimitsByCountAndBytes` uses a document exactly one byte too big."
+  },
+  {
+   "from": 655,
+   "to": 657,
+   "title": "collect: done",
+   "note": "Return the rows to send, not blocked, no error."
+  },
+  {
+   "from": 658,
+   "to": 671,
+   "title": "found: ETA already has it",
+   "note": "Record what a lookup returned. An unknown or pending answer becomes `Submitted`, because ETA does have the document. `Checked` tells the store to write the cancellation and rejection fields, and a submitted row gets a time for its first poll.",
+   "why": "Leaving it `Pending` would send it again next time.",
+   "go": "A composite literal `Update{Field: value}` fills the named fields; the rest are zero.",
+   "lines": {
+    "664": "The claim ends with this write because ClaimUntil is left zero."
+   }
+  },
+  {
+   "from": 672,
+   "to": 680,
+   "title": "What one request led to",
+   "note": "`submit` and friends answer `send` with this: should the batch be split, which rows to resend, must later rows stop, was something deferred, and did the whole request fail."
+  },
+  {
+   "from": 681,
+   "to": 688,
+   "title": "submit: write before you send",
+   "note": "Before any request, each row is saved with its body and with the attempt counted. The comment states the plan: if the answer is lost, the next pass looks the document up and resends **these same bytes**.",
+   "why": "Think of writing the parcel number in your book before posting it. If the program dies mid-request and nothing was written, the next pass believes it was never sent and files it twice. The first part of `TestStoreFailureAndCancellation` shows that a failing store means no request at all."
+  },
+  {
+   "from": 689,
+   "to": 699,
+   "title": "submit: record each attempt",
+   "note": "The save also **renews** the claim. A row whose claim is gone is left out of the request; in ordered mode it also cuts the batch there. Any other store error aborts.",
+   "why": "A claim may have expired while earlier rows were prepared or sent. The owner check here is the last gate before the network. `TestClaimLostBeforeSending` checks the stolen row is neither sent nor written.",
+   "watch": "Rows saved before a store error keep `Attempts` raised although nothing was sent. That errs on the safe side: they are looked up first.",
+   "lines": {
+    "692": "An assignment inside the if: stop is true only for ordered runners."
+   }
+  },
+  {
+   "from": 700,
+   "to": 706,
+   "title": "submit: two views of each row",
+   "note": "`kept` holds the rows as they were, `sent` the same rows with this attempt counted. Both are needed: if ETA turns out not to have taken the request, the runner writes the old count back. If no row is left, stop here.",
+   "go": "`it` in a `range` loop is a copy, so `it.Attempts++` changes only the copy appended to `sent`."
+  },
+  {
+   "from": 707,
+   "to": 714,
+   "title": "submit: last check, then deliver",
+   "note": "If the context ended, do not start the request. Then deliver, and in ordered mode stop if any claim was lost."
+  },
+  {
+   "from": 715,
+   "to": 724,
+   "title": "deliver: mark rows as in the air",
+   "note": "Count the documents for the report and put each claimed row in `sending`.",
+   "why": "From this moment a claim must not be released until the outcome is saved."
+  },
+  {
+   "from": 725,
+   "to": 731,
+   "title": "deliver: the request",
+   "note": "Call the transport. If it failed and the context has ended, return without saving anything. Otherwise classify and report the failure.",
+   "why": "A cancelled request may still have reached ETA. Writing nothing leaves `Attempts` raised and the claim in place, so nobody resends for up to 10 minutes. `TestUnsavedSendWaitsForTheClaimToExpire` shows a second runner doing nothing at 0 and 9 minutes, then only looking up.",
+   "watch": "With a store that is not a `Claimer` there is no waiting period: the row is due at once. The lookup still happens first, if the transport has one."
+  },
+  {
+   "from": 732,
+   "to": 739,
+   "title": "deliver: a bad batch of many",
+   "note": "A 400 or 413 on several documents: nothing was accepted, so write each row's previous `Attempts` back, keep the claim, and ask `send` to resend them singly.",
+   "why": "Without undoing the attempt, every innocent row would now look possibly delivered and cause a lookup.",
+   "lines": {
+    "737": "The body is not in this Update, so the stored one stays."
+   }
+  },
+  {
+   "from": 740,
+   "to": 751,
+   "title": "deliver: collect the rows to resend",
+   "note": "A lost claim is reported and, in ordered mode, ends the resend list there. A store error aborts. Otherwise the row joins `resend`.",
+   "why": "Keeping claims through the split stops a second runner from grabbing rows that are about to be sent. `TestSplitBatchKeepsItsClaims` runs one during each single request and it sends nothing.",
+   "lines": {
+    "747": "it is from kept, so it carries the old Attempts."
+   }
+  },
+  {
+   "from": 752,
+   "to": 755,
+   "title": "deliver: a single bad document",
+   "note": "Now the culprit is known. `refuse` marks it `Invalid`, unless an earlier send may have delivered it. The second argument counts this send so `refuse` can tell; the stored `Attempts` does not, because a 400 delivered nothing.",
+   "why": "`TestRefusalAfterEarlierSendIsLookedUp` covers this for 400 and 413."
+  },
+  {
+   "from": 756,
+   "to": 768,
+   "title": "deliver: other failures, row by row",
+   "note": "For each row, decide whether this send counts, and how long to wait. With no fixed delay, use back-off, stretched if ETA asked for longer with `Retry-After`.",
+   "why": "Counting only what may have arrived is what lets `RebuildUnsent` rebuild after a 429 but not after a 500, as `TestRebuildUnsent` shows."
+  },
+  {
+   "from": 769,
+   "to": 775,
+   "title": "deliver: save the deferrals",
+   "note": "Defer each row, going on past lost claims, and tell `send` the request failed.",
+   "why": "These saves leave `ClaimUntil` zero, so they release the claim: the row's state now records everything needed, including that it may be at ETA."
+  },
+  {
+   "from": 776,
+   "to": 788,
+   "title": "deliver: read the answers",
+   "note": "The request worked. Index the results by row ID. A row ETA accepted, with a UUID (ETA's identifier for the document), becomes `Submitted` with a first poll time.",
+   "why": "Looping over `sent`, not over `results`, ensures that a row the answer forgot is still handled.",
+   "lines": {
+    "786": "Accepted without a UUID is not trusted; it falls to the default case."
+   }
+  },
+  {
+   "from": 789,
+   "to": 799,
+   "title": "deliver: ETA refused this one",
+   "note": "Give a reason if ETA gave none, then go through `refuse`, which may look the document up first. Carry over whether something was deferred or everyone is blocked.",
+   "why": "A refusal of a resent row often just means ETA already has it. Marking it invalid without asking would make your books disagree with the tax authority."
+  },
+  {
+   "from": 800,
+   "to": 810,
+   "title": "deliver: not mentioned",
+   "note": "A row missing from the answer is deferred with back-off and the code `missing`, its attempt kept. Every row's save error is joined, and the loop goes on.",
+   "why": "Silence is not proof either way. The `store failure after the request` case of `TestUnusedClaimsAreReleased` shows one failed save leaving only that row claimed while the others are saved."
+  },
+  {
+   "from": 811,
+   "to": 820,
+   "title": "refuse: first send or not",
+   "note": "If the transport cannot look up, or this was the only send (`attempts` is 1), the refusal is final: save `Invalid`.",
+   "why": "With no earlier send, ETA cannot have the document from us, so there is nothing to ask."
+  },
+  {
+   "from": 821,
+   "to": 832,
+   "title": "refuse: ask ETA",
+   "note": "Look the document up. **Found**: record its real state instead of the refusal. **Not found**: the refusal stands. A cancelled context writes nothing.",
+   "why": "`TestRefusalAfterEarlierSendIsLookedUp` shows the found row ending up `valid` although ETA had just refused the resend."
+  },
+  {
+   "from": 833,
+   "to": 844,
+   "title": "refuse: the lookup failed too",
+   "note": "We cannot settle it, so the row stays pending with the count that includes this send, and the next pass looks it up again. A failure that hits everyone is passed up so `send` stops.",
+   "why": "Marking it invalid on a guess could bury a document that ETA holds as valid."
+  },
+  {
+   "from": 845,
+   "to": 855,
+   "title": "poll: ask about each row",
+   "note": "For each row to check: wait the pacing gap, then call `Status`."
+  },
+  {
+   "from": 856,
+   "to": 862,
+   "title": "poll: a status call failed",
+   "note": "Report and classify it. A cancelled context ends the pass instead."
+  },
+  {
+   "from": 863,
+   "to": 871,
+   "title": "poll: refused for everyone",
+   "note": "Refused access or a rate limit: defer this row and all that follow, and stop polling. A 404 is excluded: that is one missing document, even though `classify` files it under `auth`.",
+   "why": "`TestPollFailures` checks that 429 and 401 make one call for three rows, while 404 makes three.",
+   "lines": {
+    "865": "due[i:] is this row and everything after it."
+   }
+  },
+  {
+   "from": 872,
+   "to": 876,
+   "title": "poll: only this row's problem",
+   "note": "Defer this one by `RetryDelay` with `status_failed` and carry on. The status does not change."
+  },
+  {
+   "from": 877,
+   "to": 887,
+   "title": "poll: record the answer",
+   "note": "Only the four ETA verdicts (valid, invalid, rejected, cancelled) replace the status. An empty or other answer keeps the current one. Cancellation and rejection progress is copied, and a still-submitted row gets its next poll time.",
+   "why": "An unknown answer must not move a row backwards. `TestPollStates` also shows a `cancelled` row returning to `valid` when ETA reports the cancellation was declined."
+  },
+  {
+   "from": 888,
+   "to": 893,
+   "title": "poll: save and finish",
+   "note": "Polling writes carry no claim owner. A lost row (for example one your store no longer has) is reported and the loop continues."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "The program is killed after ETA received a batch but before the answer was saved. What does a later pass do with those rows?",
+   "options": [
+    "Sends them again straight away",
+    "Marks them invalid",
+    "Looks each one up at ETA first, and resends only those ETA does not have",
+    "Waits for a person to reset them"
+   ],
+   "answer": 2,
+   "why": "The attempt was saved before sending, so `Attempts` is above zero and `collect` calls `Lookup` (when the transport has one). A claim left behind must also expire first."
+  },
+  {
+   "q": "In ordered mode, a row's lookup fails with a network timeout. What happens to the rows after it?",
+   "options": [
+    "They are not sent in this pass",
+    "They are sent, because the timeout concerns only one row",
+    "They are marked invalid",
+    "They are sent first and the failed one afterwards"
+   ],
+   "answer": 0,
+   "why": "`collect` returns only the rows gathered before the failed one, so nothing overtakes it in the receipt chain."
+  },
+  {
+   "q": "ETA answers 400 to a batch of three documents. What does the runner do?",
+   "options": [
+    "Marks all three invalid",
+    "Defers all three for 15 minutes",
+    "Writes back their old attempt counts and resends them one by one",
+    "Retries the same batch once"
+   ],
+   "answer": 2,
+   "why": "A 400 may be one document's fault. Splitting finds it, and undoing the attempt records that nothing was delivered."
+  }
+ ],
+ "try": "Watch the lost-answer path and the claim waiting period run: `go test -run 'TestLookupBeforeResending|TestUnsavedSendWaitsForTheClaimToExpire' -v ./queue/`"
+}

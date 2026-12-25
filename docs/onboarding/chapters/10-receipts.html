@@ -1,0 +1,356 @@
+<!-- {"id":"receipts","title":"Receipts and their chain","minutes":20,"line":"receipt"} -->
+<section class="chapter" id="ch-receipts" data-line="receipt">
+<h1>Receipts and their chain</h1>
+<p class="lede">A receipt has no signature. Its name is a fingerprint of its own content, and it carries the name of the receipt before it.</p>
+
+<h2>The uuid</h2>
+<p>Here a <b><button type="button" class="term" data-term="uuid">uuid</button></b> is not a random identifier. It is the <button type="button" class="term" data-term="sha-256">SHA-256</button> of the receipt's <a href="#/learn/canonical">canonical text</a>, written as 64 hex characters. To compute it, the <code>uuid</code> field itself must be empty, since it cannot contain its own answer.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/receipt/uuid.go?L=14">receipt/uuid.go, lines 14 to 34</a></figcaption><pre class="code" data-src="receipt/uuid.go" data-from="14" data-to="34" tabindex="0"><code>func UUID(doc *Document, q Quirks) (string, error) {
+	d := *doc
+	d.Header.UUID = ""
+	body, err := d.Marshal()
+	if err != nil {
+		return "", err
+	}
+	text, err := eta.Serialize(body)
+	if err != nil {
+		return "", err
+	}
+	if q.OmitEmptyUUIDFromHash {
+		text = strings.Replace(text, `"UUID"""`, "", 1)
+	}
+	sum := sha256.Sum256([]byte(text))
+	id := hex.EncodeToString(sum[:])
+	if q.UpperCaseUUID {
+		id = strings.ToUpper(id)
+	}
+	return id, nil
+}</code></pre></figure>
+<p><a class="src" href="#/read/receipt/build.go?L=494">Build</a> does this last, puts the uuid into the header and writes the final JSON. Store <code>Body</code> and <code>UUID</code> with the sale, in the same transaction.</p>
+
+<h2>The chain</h2>
+<p>Each receipt's header has <code>previousUUID</code>: the uuid of the previous receipt of the same <button type="button" class="term" data-term="pos">point of sale</button>. Like numbered pages that each quote the page before. Below are three receipts built by the Go code. Edit the middle one and watch.</p>
+<figure class="diagram">
+<div class="row">
+<label class="field">Receipt 2, quantity<input type="text" data-in="qty" value="1" inputmode="numeric" autocomplete="off"></label>
+<label class="field">Receipt 2, description<input type="text" data-in="desc" value="Notebook" autocomplete="off"></label>
+</div>
+<div class="row"><button type="button" class="btn small" data-a="seal">Recompute receipt 2's uuid</button><button type="button" class="btn ghost small" data-a="rest">Then repair every later one</button><button type="button" class="btn ghost small" data-a="reset">Undo all</button></div>
+<ol class="chain"></ol>
+<p class="say" aria-live="polite"></p>
+<figcaption>The page edits the stored JSON and hashes it with the same rules as the Go code. It edits only the field you change, not the totals: a forger's edit, not a new <code>Build</code>.</figcaption>
+</figure>
+<div class="callout warn"><p><b>What actually checks this?</b> Be precise here. <code>Build</code> only checks that <code>PreviousUUID</code> is empty or 64 letters and digits (<a class="src" href="#/read/receipt/build.go?L=189">receipt/build.go:189</a>). It cannot know your last receipt: <em>you</em> pass it in. The queue's ordered mode sends in your order but does not compare uuids. The fake server recomputes each receipt's own uuid (<a class="src" href="#/read/etatest/receipts.go?L=126">etatest/receipts.go:126</a>) and does not check the previous one. What the real ETA checks about the chain has not been tried.</p></div>
+<p>So keeping the chain is the application's job: read the last uuid and save the new receipt in one transaction, or two sales at the same moment will both claim the same predecessor.</p>
+
+<h2>The QR code</h2>
+<p>The <button type="button" class="term" data-term="qr-code">QR code</button> on paper holds a link. <a class="src" href="#/read/receipt/uuid.go?L=39">receipt.QR</a> only builds the text; drawing the squares is up to your printer code. Choose a piece.</p>
+<figure class="diagram">
+<div class="qr" role="group" aria-label="Parts of the QR text"></div>
+<p class="say" data-o="qr" aria-live="polite"></p>
+</figure>
+
+<h2>Returns</h2>
+<p>A return is a new receipt, never an edit of the old one. It joins the chain like any other.</p>
+<table class="plain stack">
+<tr><th>Kind</th><th>receiptType</th><th>Needs</th></tr>
+<tr><td><code>Sale</code></td><td data-l="receiptType: "><code>s</code></td><td data-l="needs: ">no reference</td></tr>
+<tr><td><code>Return</code></td><td data-l="receiptType: "><code>r</code></td><td data-l="needs: "><code>ReferenceUUID</code>: the sale</td></tr>
+<tr><td><code>ReturnWithoutReference</code></td><td data-l="receiptType: "><code>RWR</code></td><td data-l="needs: "><code>DocumentUseReason</code> (I or B) and <code>SalesIssuedAt</code></td></tr>
+</table>
+<p><code>ReferenceOldUUID</code> is different: it points at an invalid receipt that this one corrects. The time limits (submit within 24 hours, return within 540 days) are constants for your application to enforce (<a class="src" href="#/read/receipt/document.go?L=14">receipt/document.go:14</a>).</p>
+
+<h2>When the buyer must be named</h2>
+<p>From <b>25,000 EGP</b> by default, a person needs a 14-digit national ID and a name. Try a total.</p>
+<figure class="diagram">
+<label class="field">Total in EGP: <span data-o="tv"></span><input type="range" min="0" max="200000" step="500" value="24500" data-in="total"></label>
+<label class="note"><input type="checkbox" data-in="page"> use 150,000, the figure on the SDK page</label>
+<p class="say" data-o="buyer" aria-live="polite"></p>
+</figure>
+<p>ETA's notice of August 2024 names 25,000 and the receipt SDK page says 150,000. Whether the notice covers receipts is unconfirmed, so the default is the stricter one (<a class="src" href="#/read/receipt/document.go?L=25">receipt/document.go:25</a>). A total in another currency is converted first.</p>
+
+<h2>Quirks: the points nobody could confirm</h2>
+<p>ETA's published material leaves some details open. Rather than guess silently, go-eta collects them in <a class="src" href="#/read/receipt/document.go?L=60">receipt.Quirks</a>, so a later discovery is a setting and not a new release.</p>
+<table class="plain stack">
+<tr><th>Point</th><th>Default</th><th>Switch</th></tr>
+<tr><td>Type casing</td><td data-l="default: "><code>s</code>, <code>r</code>, <code>RWR</code></td><td data-l="switch: "><code>UpperCaseReceiptType</code></td></tr>
+<tr><td>Return code</td><td data-l="default: "><code>r</code></td><td data-l="switch: "><code>ReturnType</code></td></tr>
+<tr><td>uuid casing</td><td data-l="default: ">lower case</td><td data-l="switch: "><code>UpperCaseUUID</code></td></tr>
+<tr><td>Empty uuid while hashing</td><td data-l="default: ">included</td><td data-l="switch: "><code>OmitEmptyUUIDFromHash</code></td></tr>
+<tr><td>Exempt line</td><td data-l="default: ">zero T1 item sent</td><td data-l="switch: "><code>OmitExemptTaxItem</code></td></tr>
+<tr><td>Envelope's signatures</td><td data-l="default: ">empty list</td><td data-l="switch: "><code>OmitSignatures</code></td></tr>
+<tr><td>Seconds in QR time</td><td data-l="default: ">left out</td><td data-l="switch: "><code>QRKeepSeconds</code></td></tr>
+<tr><td>Quotes, backslashes, control characters in text</td><td data-l="default: ">become spaces</td><td data-l="switch: "><code>KeepSpecialCharacters</code></td></tr>
+</table>
+<div class="callout warn"><p>The largest open point has no switch: ETA's own sample receipt's uuid <b>could not be reproduced</b> by this code. Until the algorithm is tried against pre-production, treat it as unproven.</p></div>
+</section>
+<style>
+#ch-receipts a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-receipts figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-receipts figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-receipts figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-receipts .diagram svg{width:100%;overflow:visible}
+#ch-receipts .diagram svg text{fill:var(--ink)}
+#ch-receipts .diagram svg .dim{fill:var(--ink-2)}
+#ch-receipts .diagram svg .mono{font-family:var(--font-mono)}
+#ch-receipts .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-receipts .row.tight{margin:0}
+#ch-receipts .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-receipts .note{font-size:.9rem;color:var(--ink-2)}
+#ch-receipts .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-receipts details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-receipts summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-receipts details[open]>summary{margin-bottom:10px}
+
+@media (max-width:520px){#ch-receipts table.stack tr:first-child{display:none}#ch-receipts table.stack tr,#ch-receipts table.stack td{display:block}#ch-receipts table.stack td{border:0;padding:1px 0}#ch-receipts table.stack tr{border-bottom:1px solid var(--rule);padding:8px 0}#ch-receipts table.stack td:first-child{font-weight:700}#ch-receipts table.stack td[data-l]::before{content:attr(data-l);color:var(--ink-2)}}
+#ch-receipts .chain{list-style:none;margin:0 0 8px;padding:0}
+#ch-receipts .chain li{border:3px solid var(--line);border-radius:var(--r);padding:10px 12px;margin:0;background:var(--surface);min-width:0}
+#ch-receipts .chain li.bad{border-color:var(--bad);background:var(--bad-soft)}
+#ch-receipts .chain .link{border:0;background:none;padding:0 0 0 22px;min-height:44px;display:flex;align-items:center;gap:10px;font-weight:750;font-size:.9rem}
+#ch-receipts .chain .link::before{content:"";width:10px;align-self:stretch;background:var(--line)}
+#ch-receipts .chain .link.bad{background:none;color:var(--bad)}
+#ch-receipts .chain .link.bad::before{background:repeating-linear-gradient(var(--bad) 0 7px,transparent 7px 13px)}
+#ch-receipts .chain dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px;margin:4px 0 0;font:.8rem var(--font-mono)}
+#ch-receipts .chain dd{margin:0;overflow-wrap:anywhere}
+#ch-receipts .say{margin:0;min-height:3.2em}
+#ch-receipts .qr{display:flex;flex-wrap:wrap;margin-bottom:10px;gap:2px}
+#ch-receipts .qr button{font:13px var(--font-mono);background:var(--surface-2);border:0;border-bottom:5px solid var(--rule);padding:6px 3px;cursor:pointer;overflow-wrap:anywhere;text-align:left;min-width:0;max-width:100%;word-break:break-all}
+#ch-receipts .qr button[aria-pressed=true]{border-bottom-color:var(--line);background:var(--line-soft)}
+</style>
+<script>
+(()=>{
+const ID = 'receipts';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+/* BEGIN PORT serialize */
+/* Port of serialize.go: an order-preserving JSON reader that keeps number literals, then the same walk. */
+function parseJSON(src) {
+  if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
+  let i = 0, depth = 0;
+  const fail = what => { throw new Error('serialize: ' + what + ' at character ' + (i + 1)); };
+  const ws = () => { while (i < src.length && ' \t\r\n'.includes(src[i])) i++; };
+  const string = () => {
+    const start = i++;
+    let out = '';
+    for (;;) {
+      if (i >= src.length) fail('unterminated string');
+      const c = src[i];
+      if (c === '"') { i++; break; }
+      if (c < ' ') fail('control character in a string');
+      if (c !== '\\') { out += c; i++; continue; }
+      const e = src[i + 1];
+      if (e === 'u') {
+        const hex = src.slice(i + 2, i + 6);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail('bad \\u escape');
+        out += String.fromCharCode(parseInt(hex, 16)); i += 6;
+      } else {
+        const m = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+        if (!Object.hasOwn(m, e)) fail('bad escape');
+        out += m[e]; i += 2;
+      }
+    }
+    /* Go decodes a lone surrogate to U+FFFD. */
+    return { start, end: i, value: out.replace(/\p{Surrogate}/gu, '\ufffd') };
+  };
+  const value = () => {
+    ws();
+    const start = i, c = src[i];
+    if (c === '{' || c === '[') {
+      if (++depth > 500) fail('nesting too deep for this page');
+      const isObj = c === '{', close = isObj ? '}' : ']';
+      const node = { isObj, isArr: !isObj, keys: [], vals: [], start };
+      i++; ws();
+      if (src[i] === close) i++;
+      else for (;;) {
+        if (isObj) {
+          ws();
+          if (src[i] !== '"') fail('expected a property name');
+          node.keys.push(string());
+          ws();
+          if (src[i] !== ':') fail('expected ":"');
+          i++;
+        }
+        node.vals.push(value());
+        ws();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === close) { i++; break; }
+        fail('expected "," or "' + close + '"');
+      }
+      depth--;
+      node.end = i;
+      return node;
+    }
+    if (c === '"') { const s = string(); return { lit: s.value, start: s.start, end: s.end }; }
+    const word = /^(true|false|null)/.exec(src.slice(i, i + 5));
+    if (word) { i += word[0].length; return { lit: word[0] === 'null' ? '' : word[0], start, end: i }; }
+    const num = /-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/y;
+    num.lastIndex = i;
+    const m = num.exec(src);
+    if (!m) fail('expected a value');
+    i += m[0].length;
+    return { lit: m[0], start, end: i };
+  };
+  const root = value();
+  ws();
+  if (i < src.length) fail('trailing data');
+  return { root, src };
+}
+/* strings.ToUpper maps one code point to one code point. */
+const upper = s => Array.from(s, c => {
+  /* Letters newer than Go's Unicode tables stay as they are. */
+  if (/[\u019b\u0264\u1c8a\ua7cd\ua7db\u{10d70}-\u{10d85}]/u.test(c)) return c;
+  const u = c.toUpperCase();
+  return [...u].length === 1 ? u : (upperOne[c] || c);
+}).join('');
+const upperOne = (() => {
+  const m = {};
+  for (let c = 0x1f80; c <= 0x1faf; c++) if ((c & 15) < 8) m[String.fromCharCode(c)] = String.fromCharCode(c + 8);
+  m['\u1fb3'] = '\u1fbc'; m['\u1fc3'] = '\u1fcc'; m['\u1ff3'] = '\u1ffc';
+  return m;
+})();
+/* encoding/json with SetEscapeHTML(false). */
+const quote = s => JSON.stringify(s).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+const isSignatures = k => k.replace(/\u017f/g, 's').toLowerCase() === 'signatures' && k.length === 10;
+/* emit(text, kind, start, end) is called once per piece, in output order; kind is name, again, value or skip. */
+function walk(n, root, emit) {
+  if (n.isObj) {
+    n.keys.forEach((k, i) => {
+      const v = n.vals[i];
+      if (root && isSignatures(k.value)) { emit('', 'skip', k.start, v.end); return; }
+      const name = quote(upper(k.value));
+      emit(name, 'name', k.start, k.end);
+      if (v.isArr) {
+        for (const item of v.vals) { emit(name, 'again', item.start, item.end); walk(item, false, emit); }
+        return;
+      }
+      walk(v, false, emit);
+    });
+  } else if (n.isArr) {
+    for (const item of n.vals) walk(item, false, emit);
+  } else emit(quote(n.lit), 'value', n.start, n.end);
+}
+function serialize(text) {
+  let out = '';
+  walk(parseJSON(text).root, true, t => out += t);
+  return out;
+}
+/* END PORT serialize */
+/* BEGIN PORT sha256 */
+/* SHA-256 of a string's UTF-8 bytes, lower-case hex. */
+function sha256(text) {
+  const K = [], H = [], frac = x => ((x - Math.floor(x)) * 4294967296) >>> 0;
+  for (let n = 2; K.length < 64; n++) {
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+    if (!prime) continue;
+    if (H.length < 8) H.push(frac(Math.sqrt(n)));
+    K.push(frac(Math.cbrt(n)));
+  }
+  const data = new TextEncoder().encode(text), len = data.length;
+  const total = ((len + 9 + 63) >> 6) << 6, buf = new Uint8Array(total), view = new DataView(buf.buffer);
+  buf.set(data); buf[len] = 0x80;
+  view.setUint32(total - 8, Math.floor(len / 536870912)); view.setUint32(total - 4, (len << 3) >>> 0);
+  const w = new Uint32Array(64), rot = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+      const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((v, i) => H[i] = (H[i] + v) >>> 0);
+  }
+  return H.map(v => v.toString(16).padStart(8, '0')).join('');
+}
+/* END PORT sha256 */
+const D = {"receipts": ["{\"header\":{\"dateTimeIssued\":\"2026-03-01T09:00:00Z\",\"receiptNumber\":\"R-1\",\"uuid\":\"e9a283fb15b092fb5547a17d1813e621da1cc5ef11ebdca21a8aa7b47089ee95\",\"previousUUID\":\"\",\"currency\":\"EGP\",\"exchangeRate\":0},\"documentType\":{\"receiptType\":\"s\",\"typeVersion\":\"1.2\"},\"seller\":{\"rin\":\"113317713\",\"companyTradeName\":\"Shop\",\"branchCode\":\"0\",\"branchAddress\":{\"country\":\"EG\",\"governate\":\"Cairo\",\"regionCity\":\"Nasr City\",\"street\":\"Street\",\"buildingNumber\":\"1\"},\"deviceSerialNumber\":\"POS1\",\"activityCode\":\"4772\"},\"buyer\":{\"type\":\"P\"},\"itemData\":[{\"internalCode\":\"P1\",\"description\":\"Coffee\",\"itemType\":\"EGS\",\"itemCode\":\"EG-113317713-P1\",\"unitType\":\"EA\",\"quantity\":2,\"unitPrice\":50,\"netSale\":100,\"totalSale\":100,\"total\":114,\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":14,\"subType\":\"V009\",\"rate\":14}]}],\"totalSales\":100,\"totalCommercialDiscount\":0,\"totalItemsDiscount\":0,\"netAmount\":100,\"feesAmount\":0,\"totalAmount\":114,\"taxTotals\":[{\"taxType\":\"T1\",\"amount\":14}],\"paymentMethod\":\"C\",\"adjustment\":0}", "{\"header\":{\"dateTimeIssued\":\"2026-03-01T09:01:00Z\",\"receiptNumber\":\"R-2\",\"uuid\":\"33e7b7e2619dad3d7082ccc8fc99fa4faf4a97886d03616cfc4ccaab29154e75\",\"previousUUID\":\"e9a283fb15b092fb5547a17d1813e621da1cc5ef11ebdca21a8aa7b47089ee95\",\"currency\":\"EGP\",\"exchangeRate\":0},\"documentType\":{\"receiptType\":\"s\",\"typeVersion\":\"1.2\"},\"seller\":{\"rin\":\"113317713\",\"companyTradeName\":\"Shop\",\"branchCode\":\"0\",\"branchAddress\":{\"country\":\"EG\",\"governate\":\"Cairo\",\"regionCity\":\"Nasr City\",\"street\":\"Street\",\"buildingNumber\":\"1\"},\"deviceSerialNumber\":\"POS1\",\"activityCode\":\"4772\"},\"buyer\":{\"type\":\"P\"},\"itemData\":[{\"internalCode\":\"P1\",\"description\":\"Notebook\",\"itemType\":\"EGS\",\"itemCode\":\"EG-113317713-P1\",\"unitType\":\"EA\",\"quantity\":1,\"unitPrice\":30,\"netSale\":30,\"totalSale\":30,\"total\":34.2,\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":4.2,\"subType\":\"V009\",\"rate\":14}]}],\"totalSales\":30,\"totalCommercialDiscount\":0,\"totalItemsDiscount\":0,\"netAmount\":30,\"feesAmount\":0,\"totalAmount\":34.2,\"taxTotals\":[{\"taxType\":\"T1\",\"amount\":4.2}],\"paymentMethod\":\"C\",\"adjustment\":0}", "{\"header\":{\"dateTimeIssued\":\"2026-03-01T09:02:00Z\",\"receiptNumber\":\"R-3\",\"uuid\":\"ee7987126b964608f71bf333aab702fd9f84c106ce925f386d2533ac2e490b9f\",\"previousUUID\":\"33e7b7e2619dad3d7082ccc8fc99fa4faf4a97886d03616cfc4ccaab29154e75\",\"currency\":\"EGP\",\"exchangeRate\":0},\"documentType\":{\"receiptType\":\"s\",\"typeVersion\":\"1.2\"},\"seller\":{\"rin\":\"113317713\",\"companyTradeName\":\"Shop\",\"branchCode\":\"0\",\"branchAddress\":{\"country\":\"EG\",\"governate\":\"Cairo\",\"regionCity\":\"Nasr City\",\"street\":\"Street\",\"buildingNumber\":\"1\"},\"deviceSerialNumber\":\"POS1\",\"activityCode\":\"4772\"},\"buyer\":{\"type\":\"P\"},\"itemData\":[{\"internalCode\":\"P1\",\"description\":\"Pens\",\"itemType\":\"EGS\",\"itemCode\":\"EG-113317713-P1\",\"unitType\":\"EA\",\"quantity\":3,\"unitPrice\":10,\"netSale\":30,\"totalSale\":30,\"total\":34.2,\"taxableItems\":[{\"taxType\":\"T1\",\"amount\":4.2,\"subType\":\"V009\",\"rate\":14}]}],\"totalSales\":30,\"totalCommercialDiscount\":0,\"totalItemsDiscount\":0,\"netAmount\":30,\"feesAmount\":0,\"totalAmount\":34.2,\"taxTotals\":[{\"taxType\":\"T1\",\"amount\":4.2}],\"paymentMethod\":\"C\",\"adjustment\":0}"], "qr": "https://preprod.invoicing.eta.gov.eg/receipts/search/e9a283fb15b092fb5547a17d1813e621da1cc5ef11ebdca21a8aa7b47089ee95/share/2026-03-01T09:00Z#Total:114.000,IssuerRIN:113317713"};
+const uuidOf = body => sha256(serialize(body.replace(/"uuid":"[0-9a-f]*"/, '"uuid":""')));
+const field = (body, key) => JSON.parse(body).header[key];
+function init() {
+  const chain = $('.chain'), say = $('.chain + .say'), qty = $('[data-in=qty]'), desc = $('[data-in=desc]');
+  let bodies = D.receipts.slice();
+  const edited = () => {
+    const q = /^[1-9][0-9]{0,5}$/.test(qty.value) ? qty.value : '1';
+    return D.receipts[1].replace('"description":"Notebook"', () => '"description":' + JSON.stringify(desc.value)).replace('"quantity":1,', `"quantity":${q},`);
+  };
+  const draw = () => {
+    let broken = 0;
+    chain.innerHTML = bodies.map((b, i) => {
+      const own = field(b, 'uuid'), real = uuidOf(b), prev = field(b, 'previousUUID');
+      const ownOK = own === real;
+      let link = '';
+      if (i) {
+        const ok = prev === field(bodies[i - 1], 'uuid');
+        if (!ok) broken++;
+        link = `<li class="link ${ok ? '' : 'bad'}">${ok ? 'linked' : 'link broken: previousUUID names a uuid that is not there'}</li>`;
+      }
+      if (!ownOK) broken++;
+      const d = JSON.parse(b).itemData[0];
+      return link + `<li class="${ownOK ? '' : 'bad'}"><b>R-${i + 1}: ${esc(d.quantity)} × ${esc(d.description)}</b> <span class="tag">${ownOK ? 'uuid matches content' : 'uuid does not match content'}</span><dl><dt>uuid</dt><dd>${own.slice(0, 16)}…</dd><dt>content</dt><dd>${real.slice(0, 16)}…</dd><dt>previous</dt><dd>${prev ? prev.slice(0, 16) + '…' : '(first)'}</dd></dl></li>`;
+    }).join('');
+    const changed = bodies.some((b, i) => b !== D.receipts[i]);
+    say.textContent = broken ? `${broken} problem${broken > 1 ? 's' : ''} visible.` : changed
+      ? 'Consistent again, but only because uuids were rewritten. The printed QR codes and anything already at ETA still hold the old ones.'
+      : 'Consistent: every uuid matches its content and every link points at the receipt before.';
+  };
+  const edit = () => { bodies[1] = edited(); draw(); };
+  on(qty, 'input', edit);
+  on(desc, 'input', edit);
+  const reseal = i => { const id = uuidOf(bodies[i]); bodies[i] = bodies[i].replace(/"uuid":"[0-9a-f]*"/, `"uuid":"${id}"`); };
+  on($('[data-a=seal]'), 'click', () => { reseal(1); draw(); });
+  on($('[data-a=rest]'), 'click', () => {
+    reseal(1);
+    bodies[2] = bodies[2].replace(/"previousUUID":"[0-9a-f]*"/, `"previousUUID":"${field(bodies[1], 'uuid')}"`);
+    reseal(2); draw();
+  });
+  on($('[data-a=reset]'), 'click', () => { qty.value = '1'; desc.value = 'Notebook'; bodies = D.receipts.slice(); draw(); });
+  qty.value = '1'; desc.value = 'Notebook';
+  draw();
+
+  const m = /^(.*?)(\/receipts\/search\/)([0-9a-f]+)(\/share\/)([^#]+)(#Total:)([^,]+)(,IssuerRIN:)(.*)$/.exec(D.qr);
+  const PARTS = [[m[1], 'The portal of the environment (here preprod), from Client.Endpoints().Portal.'], [m[2], 'A fixed path.'], [m[3], 'The receipt\'s uuid.'], [m[4], 'A fixed path.'],
+    [m[5], 'Issue time in UTC, without seconds, as in the SDK\'s example.'], [m[6], 'A fixed label.'], [m[7], 'The total amount, always three decimals.'], [m[8], 'A fixed label.'], [m[9], 'The seller\'s RIN.']];
+  const box = $('.qr'), out = $('[data-o=qr]');
+  box.innerHTML = PARTS.map((p, i) => `<button type="button" aria-pressed="false" data-q="${i}">${esc(p[0])}</button>`).join('');
+  const parts = $$('[data-q]');
+  const pick = b => { press(parts, b); out.textContent = PARTS[b.dataset.q][1]; };
+  parts.forEach(b => on(b, 'click', () => pick(b)));
+  pick(parts[2]);
+
+  const range = $('[data-in=total]'), page = $('[data-in=page]');
+  const buyer = () => {
+    const v = Number(range.value), t = page.checked ? 150000 : 25000;
+    $('[data-o=tv]').textContent = v.toLocaleString('en-US');
+    $('[data-o=buyer]').innerHTML = v >= t ? `<b>${v.toLocaleString('en-US')} reaches ${t.toLocaleString('en-US')}.</b> Without a national ID and name, Build returns <code>buyer_required</code>.`
+      : `Below ${t.toLocaleString('en-US')}: an anonymous person is fine.`;
+  };
+  on(range, 'input', buyer);
+  on(page, 'change', buyer);
+  buyer();
+}
+})();
+</script>

@@ -1,0 +1,32 @@
+{
+ "path": "signer/select_test.go",
+ "title": "Testing the choice of certificate",
+ "summary": "Checks `pickBySubject` with made-up certificates that have only their two dates filled in: a current one, a longer one, a renewal still to come and expired ones.",
+ "before": [
+  "A **table test** lists many cases as data and runs the same check on each."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 16,
+   "title": "Fixed time and four certificates",
+   "note": "`now` is a fixed date, so the result does not depend on the day the test runs. `cert` builds a certificate from two offsets in days around it.",
+   "go": "`cert := func(from, to int) *x509.Certificate { ... }` stores a small function in a variable."
+  },
+  {
+   "from": 17,
+   "to": 31,
+   "title": "When something is valid",
+   "note": "A renewal not valid yet is passed over in either order, an expired one is ignored, and among valid ones the latest end date wins. The last case has a certificate that starts exactly now; it only checks that there is no error.",
+   "go": "The table is a `map` whose values are unnamed structs. Go visits a map in no fixed order, so the cases must not depend on each other."
+  },
+  {
+   "from": 32,
+   "to": 50,
+   "title": "When nothing is valid",
+   "note": "The one that expires last is returned, whether it has expired or has not started yet. An empty list must give `errNoCertificate`."
+  }
+ ],
+ "quiz": [],
+ "try": "Run `go test ./signer -run TestPickBySubject -v`"
+}

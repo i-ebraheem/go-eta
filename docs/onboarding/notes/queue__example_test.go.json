@@ -1,0 +1,101 @@
+{
+ "path": "queue/example_test.go",
+ "title": "A real database store, written out",
+ "summary": "The runner asks you for a table. This file shows one way to provide it with Go's `database/sql`, including the claim logic that lets several processes share it. `example_store_test.go` runs some of its SQL when Python 3 is installed; treat the rest as a worked example, not as proven code.",
+ "before": [
+  "SQL is the language of relational databases: `SELECT` reads rows, `UPDATE` changes them.",
+  "`queue/queue.go` defines the `Store` and `Claimer` methods this type implements."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 14,
+   "title": "Imports",
+   "note": "Only the standard library and this module: `database/sql` for the database, `encoding/json` to store problems as text, and `receipt` for the transport."
+  },
+  {
+   "from": 15,
+   "to": 29,
+   "title": "The table and the shared column list",
+   "note": "The comment holds the table layout. `seq` gives chain order, times are stored as numbers, `saved_at` records the last save, and `claim_owner` with `claim_until` are the claim. `columns` names the fields every read returns.",
+   "why": "Keeping the column list in one place keeps the reads and the `Scan` call below in step.",
+   "go": "`type sqlStore struct{ db *sql.DB }` wraps a database handle so methods can hang on it."
+  },
+  {
+   "from": 30,
+   "to": 37,
+   "title": "Times as milliseconds",
+   "note": "A zero time is stored as 0, meaning none. Other times become milliseconds since 1970."
+  },
+  {
+   "from": 38,
+   "to": 58,
+   "title": "Reading rows",
+   "note": "Run a query, copy each result into a `queue.Item`, and close the result before returning.",
+   "why": "The file promises to work with a pool of a single connection, so no method may keep a statement open while another runs.",
+   "go": "`rows.Scan` writes into the variables you point to with `&`. `defer rows.Close()` closes on every path. `args ...any` accepts any number of values of any type."
+  },
+  {
+   "from": 59,
+   "to": 78,
+   "title": "Due and ToPoll",
+   "note": "`Due` returns pending rows in chain order, including ones not yet due and ones claimed by others, as ordered mode requires. For invoices you would add a time condition. `ToPoll` returns submitted rows, valid rows checked in the last three days, and valid rows with an open cancellation or rejection. It leaves out rows not yet due and takes the one saved longest ago first.",
+   "why": "ETA can still reject a valid document for a while, and a requested cancellation must be followed until it is settled.",
+   "watch": "The `?` marks are filled by the arguments, which keeps values out of the SQL text. Ordering by `saved_at` and not `checked_at` matters: a failed check renews only `saved_at`, so failing rows move to the back.",
+   "lines": {
+    "74": "Rows put off to later are skipped, so they do not fill the limit.",
+    "76": "The oldest save first, so every row gets a turn."
+   }
+  },
+  {
+   "from": 79,
+   "to": 95,
+   "title": "Claim",
+   "note": "The `UPDATE` takes the row only if it is pending and unowned, already ours, or expired. Then a `SELECT` returns the row if it is now ours.",
+   "why": "One `UPDATE` with its conditions is atomic: two processes cannot both succeed. Reading first and writing second would leave a gap between them.",
+   "watch": "Every process must use the same clock, or one may think another's claim has expired."
+  },
+  {
+   "from": 96,
+   "to": 101,
+   "title": "Release",
+   "note": "Clear the claim, but only if it is still this owner's."
+  },
+  {
+   "from": 102,
+   "to": 120,
+   "title": "Save: prepare the values",
+   "note": "Problems are turned into JSON text. `body`, `checked` and the phases stay `nil` unless there is something to write. A zero `ClaimUntil` means this write also ends the claim.",
+   "why": "A `nil` value becomes SQL `NULL`, and the query below keeps the old value for those."
+  },
+  {
+   "from": 121,
+   "to": 140,
+   "title": "Save: the one guarded write",
+   "note": "`COALESCE` picks the first value that is not `NULL`, so missing fields keep what they had. `saved_at` is written on every save. The `WHERE` line allows two cases: a claimed write whose owner still matches, or an ownerless (polling) write on a row that is not pending. If a claimed write changes no row, the claim was lost.",
+   "why": "The ownership check sits inside the same statement as the write, so nothing can slip between them.",
+   "watch": "Returning `ErrClaimLost` only when an `Owner` was given is deliberate: polling writes that match nothing are silently ignored here."
+  },
+  {
+   "from": 141,
+   "to": 161,
+   "title": "The example program",
+   "note": "Build a `Runner` with this store and the receipt transport in ordered mode, then call `RunOnce` once a minute. A returned error means the store failed; `report.Failures` lists ETA and network trouble. It is compiled but not run.",
+   "go": "A function named `Example` with no `// Output:` comment is compiled by `go test` but never executed. `time.Tick` delivers a value at each interval."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why does Claim use a single UPDATE with its conditions in WHERE?",
+   "options": [
+    "It is faster than a SELECT",
+    "So that checking and taking the row happen as one step",
+    "Because database/sql cannot run two statements",
+    "To avoid needing an index"
+   ],
+   "answer": 1,
+   "why": "If the check and the write were separate, two processes could both see the row as free."
+  }
+ ],
+ "try": "Run the tests that execute this store's SQL (they need `python3`, and are skipped without it): `go test ./queue -run TestExampleStore -v`"
+}

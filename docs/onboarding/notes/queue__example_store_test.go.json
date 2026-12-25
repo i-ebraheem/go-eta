@@ -1,0 +1,109 @@
+{
+ "path": "queue/example_store_test.go",
+ "title": "Running the example store's SQL",
+ "summary": "Executes the SQL of the store shown in `example_test.go` and checks that its `ToPoll` gives every row a turn. The module has no database driver, so the test plugs a very small one of its own into `database/sql`, which hands each statement to Python's built-in SQLite.",
+ "before": [
+  "**SQLite** is a database kept in one file.",
+  "`database/sql` is Go's common interface to databases; a **driver** does the actual talking.",
+  "`queue/example_test.go` holds the store under test."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 22,
+   "title": "Imports",
+   "note": "Besides `database/sql` it needs `database/sql/driver`, the set of interfaces a driver implements, and `os/exec` to start Python."
+  },
+  {
+   "from": 23,
+   "to": 34,
+   "title": "The Python side",
+   "note": "A short script reads one query and its arguments as JSON, runs it on the database file, and writes back the columns, the rows and the number of changed rows. Binary values travel as base64 text.",
+   "why": "Adding a SQLite library would give the module a dependency only for one test.",
+   "go": "Backticks make a **raw string**, here a whole program in another language."
+  },
+  {
+   "from": 35,
+   "to": 42,
+   "title": "A connection that is also the connector",
+   "note": "`sqliteConn` remembers the Python program and the database file. It implements just enough of the driver interfaces; transactions and prepared statements are declined with `errors.ErrUnsupported`.",
+   "go": "Methods written on one line are ordinary methods; `gofmt` allows short ones that way."
+  },
+  {
+   "from": 43,
+   "to": 67,
+   "title": "Run one statement",
+   "note": "Binary arguments are wrapped as `{\"b\": ...}`, the query and arguments are sent to a new Python process on its input, and its answer is decoded. If Python fails, its error text becomes the Go error.",
+   "go": "`exec.CommandContext` starts a program that is stopped if the context ends. `UseNumber` keeps numbers exact instead of turning them into floating point."
+  },
+  {
+   "from": 68,
+   "to": 80,
+   "title": "Queries and writes",
+   "note": "`database/sql` calls `QueryContext` for reads and `ExecContext` for writes. Both use `run`."
+  },
+  {
+   "from": 81,
+   "to": 111,
+   "title": "Handing rows back",
+   "note": "`Next` fills one row per call and returns `io.EOF` when none are left, converting numbers and base64 back to Go values.",
+   "go": "A **type switch** (`switch x := v.(type)`) does something different for each type the value may hold."
+  },
+  {
+   "from": 112,
+   "to": 135,
+   "title": "Build the table from the comment",
+   "note": "The table is created from the `CREATE TABLE` text in the comment above `sqlStore`, found with a regular expression. Without `python3` the test is skipped.",
+   "why": "The documented table and the store's queries are then checked against each other.",
+   "lines": {
+    "118": "Skipped, so a passing run does not always mean this ran."
+   }
+  },
+  {
+   "from": 136,
+   "to": 143,
+   "title": "Fill it",
+   "note": "Inserts the given rows as already submitted.",
+   "go": "`for i, id := range ids` gives each row a position, used as its chain order `seq`."
+  },
+  {
+   "from": 144,
+   "to": 159,
+   "title": "A transport that fails for some rows",
+   "note": "`Status` counts how often each row was asked about, and returns an error for the rows named in `broken`."
+  },
+  {
+   "from": 160,
+   "to": 177,
+   "title": "Every row gets a turn",
+   "note": "Three submitted rows, two of which always fail and become due again at once, and room to ask about only two per pass. After three passes the third row must have been asked about.",
+   "why": "If `ToPoll` ordered by the last successful check, the two failing rows would stay first and the third would never be reached."
+  },
+  {
+   "from": 178,
+   "to": 192,
+   "title": "Rows put off must not count",
+   "note": "The third row is set to pending, and `Prepare` holds it. The first pass asks about the two failing rows, which puts them off to later."
+  },
+  {
+   "from": 193,
+   "to": 207,
+   "title": "The next row is still reached",
+   "note": "The third row is then claimed and saved as submitted, after the other two. The next pass must ask about it once and must not ask about the first row again, because it is not yet due."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "A row's status check fails every time. What stops it from blocking newer rows in the example store?",
+   "options": [
+    "The runner deletes it",
+    "`ToPoll` leaves out rows not yet due and orders the rest by last save",
+    "It is marked invalid",
+    "A second process takes it"
+   ],
+   "answer": 1,
+   "why": "A failed check still saves the row, which moves it to the back and usually sets a later time."
+  }
+ ],
+ "try": "Run `go test ./queue -run TestExampleStore -v` (needs `python3`)."
+}

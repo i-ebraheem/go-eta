@@ -1,0 +1,25 @@
+{
+ "path": "receipt/example_test.go",
+ "title": "The receipt quick start",
+ "summary": "A complete short program: create a client, build a receipt, print the QR text and submit it. It appears in the package documentation, and the README quick start is taken from it.",
+ "before": [
+  "A function named `Example` in a test file is documentation that the compiler checks.",
+  "It needs a registered point of sale, so it is compiled but never run."
+ ],
+ "segments": [
+  {"from": 1, "to": 13, "title": "Package and imports",
+   "note": "The package is `receipt_test`, so the example uses only what an application could use.",
+   "go": "A test file may use the package name plus `_test`; then it sees only exported names."},
+  {"from": 14, "to": 24, "title": "Create the client",
+   "note": "Points at **pre-production** (ETA's test system), reads the credentials from environment variables, and gives the point of sale's serial and system version.",
+   "go": "`os.Getenv` reads an environment variable. `log.Fatal` prints and exits."},
+  {"from": 25, "to": 38, "title": "Build a sale",
+   "note": "One line: 3 units at 11.40 including 14% VAT, so the price before tax is 10, the net 30, the VAT 4.2 and the total 34.2. `PreviousUUID` is empty only for a till's first receipt.",
+   "watch": "In real code, read the previous uuid from your database."},
+  {"from": 39, "to": 50, "title": "Print and submit",
+   "note": "On a build error you get `eta.FieldErrors`. Store `built.Body` and `built.UUID`, print the QR text, then submit the stored bytes.",
+   "why": "The example has no `// Output:` comment, which is why `go test` compiles it without running it."}
+ ],
+ "quiz": [],
+ "try": "Read the documentation this file belongs to with `go doc ./receipt Build`, then compile the tests without running them: `go vet ./receipt`."
+}

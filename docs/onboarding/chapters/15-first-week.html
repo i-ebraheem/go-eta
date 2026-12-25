@@ -1,0 +1,119 @@
+<!-- {"id":"first-week","title":"Your first week","minutes":10,"line":"tools"} -->
+<section class="chapter" id="ch-first-week" data-line="tools">
+<h1>Your first week</h1>
+<p class="lede">Five days, one line a day. Each day has something to read and something to run. All commands start from the repository's root unless they change folder themselves.</p>
+
+<figure class="diagram">
+<div class="days" role="group" aria-label="Days"></div>
+<div class="day" aria-live="polite"></div>
+<p class="note" data-o="done" aria-live="polite"></p>
+</figure>
+
+<h2>Break something, safely</h2>
+<p>The best way to trust a test is to watch it fail. Work on a throwaway copy, so your checkout is never touched. This changes the rounding from "half goes up" to "half goes down":</p>
+<pre class="code" tabindex="0"><code>play=$(mktemp -d)
+cp -r . "$play/go-eta" && cd "$play/go-eta"
+sed -i 's/if r >= ud-r {/if r > ud-r {/' amount.go
+go test . ./internal/taxcalc ./invoice ./receipt
+cd - && rm -rf "$play"</code></pre>
+<p>All four packages should fail. Read the first messages: <code>mul tie = 0, want 0.00001</code> tells you exactly which rule broke.</p>
+
+<h2>Your first real change</h2>
+<ol class="stepper" data-line="tools">
+<li>Start a branch: <code>git switch -c fix/short-name</code>. Do not work on <code>main</code>.</li>
+<li>Find the test that covers what you are changing. Write or extend it first and see it fail.</li>
+<li>Make the smallest change that makes it pass. Never re-marshal a stored body; keep money in <code>Amount</code>.</li>
+<li>Run <code>gofmt -l .</code>, <code>go vet ./...</code> and <code>go test ./...</code>. If you touched platform files, also <code>GOOS=windows go vet ./...</code>.</li>
+<li>If you changed an example the README quotes, update the README: <code>go test -run TestReadmeSnippets .</code> checks it.</li>
+<li>Keep the commit small and say why. If your change rests on a guess about ETA, say that it is a guess, in the code and to your reviewer.</li>
+</ol>
+<div class="callout"><p>Stuck on a word? The dotted terms open definitions. Stuck on a line? Open it in the reader and read the note beside it.</p></div>
+</section>
+<style>
+#ch-first-week a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-first-week figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-first-week figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-first-week figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-first-week .diagram svg{width:100%;overflow:visible}
+#ch-first-week .diagram svg text{fill:var(--ink)}
+#ch-first-week .diagram svg .dim{fill:var(--ink-2)}
+#ch-first-week .diagram svg .mono{font-family:var(--font-mono)}
+#ch-first-week .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-first-week .row.tight{margin:0}
+#ch-first-week .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-first-week .note{font-size:.9rem;color:var(--ink-2)}
+#ch-first-week .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-first-week details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-first-week summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-first-week details[open]>summary{margin-bottom:10px}
+
+#ch-first-week .days{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-top:4px;margin-bottom:12px}
+#ch-first-week .days button{background:none;border:0;cursor:pointer;position:relative;padding:36px 2px 4px;font-weight:700;font-size:.85rem;min-width:0;min-height:60px}
+#ch-first-week .days button::after{content:"";position:absolute;left:0;right:0;top:12px;height:8px;background:var(--line);z-index:0}
+#ch-first-week .days button:first-child::after{left:50%}#ch-first-week .days button:last-child::after{right:50%}
+#ch-first-week .days button::before{content:"";position:absolute;left:calc(50% - 13px);top:3px;width:26px;height:26px;box-sizing:border-box;border-radius:50%;background:var(--surface);border:5px solid var(--line);z-index:1}
+#ch-first-week .days button.done::before{background:var(--good);border-color:var(--good)}
+#ch-first-week .days button[aria-pressed=true]{font-weight:850;text-decoration:underline;text-underline-offset:4px}
+#ch-first-week .days button[aria-pressed=true]::before{box-shadow:0 0 0 3px var(--ink)}
+#ch-first-week .day h3{margin:0 0 8px}
+#ch-first-week .day pre{font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<script>
+(()=>{
+const ID = 'first-week';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+const L = (f, t) => `<a class="src" href="#/read/${f}?L=1">${t || f}</a>`;
+const C = (id, t) => `<a href="#/learn/${id}">${t}</a>`;
+const DAYS = [
+  ['The ground', `${C('start', 'Welcome aboard')}, ${C('eta-world', 'The world of ETA')}, ${C('go-primer', 'Just enough Go')}, ${C('architecture', 'The package map')}. Then ${L('README.md')}.`,
+    'go version\ngo test ./...\ngo list -deps ./receipt ./queue | grep go-eta', 'All tests say ok. The last command lists four go-eta packages and no signer.'],
+  ['The core line', `${C('money', 'Money')}, ${C('canonical', 'Canonical form')}, ${C('http-client', 'Talking to ETA')}. Read ${L('amount.go')}, ${L('serialize.go')}, ${L('errors.go')}, then ${L('client.go')}.`,
+    "go test -v -run 'TestSerialize' .", 'Two tests pass. Open testdata/one-doc.json and its serialized twin side by side.'],
+  ['The invoice line', `${C('invoice-journey', 'An invoice\'s journey')} and ${C('signing', 'Signing')}. Read ${L('invoice/build.go')}, ${L('internal/taxcalc/taxcalc.go')}, ${L('invoice/sign.go')}, ${L('cades/cades.go')}.`,
+    'go test -v -run TestVerifySDKSignedSample ./cades', 'The signature in the SDK\'s sample verifies against our canonical text.'],
+  ['Receipts and the queue', `${C('receipts', 'Receipts')}, ${C('queue', 'The queue')}, ${C('claims', 'Claims')}. Read ${L('receipt/uuid.go')}, ${L('queue/queue.go')}, ${L('queue/runner.go')}.`,
+    'go test -v -run TestEndToEnd ./etatest\ngo test -v -run TestLookupBeforeResending ./queue\ngo test -v -run TestUnsavedSendWaitsForTheClaimToExpire ./queue', 'For each scenario, say out loud what the rows do before you read the assertion.'],
+  ['Around the edges', `${C('optional', 'ETA is optional')} and ${C('testing', 'Testing')}. Then make an application of your own, in a throwaway folder.`,
+    'repo=$PWD; play=$(mktemp -d)\ngo build -o "$play/eta-init" ./cmd/eta-init\nmkdir "$play/app" && cd "$play/app"\ngo mod init example.com/app\ngo mod edit -go=1.26.0 -replace=github.com/i-ebraheem/go-eta="$repo"\n"$play/eta-init" -kind receipt -dir internal/taxauthority\ngo mod tidy && go build ./...\ngo list -deps ./... | grep go-eta\ngo list -tags noeta -deps ./... | grep go-eta\ncd "$repo"', 'The first list names go-eta packages. The second prints nothing: the noeta build leaves them all out.'],
+];
+function init() {
+  const bar = $('.days'), box = $('.day'), out = $('[data-o=done]');
+  const done = new Set();
+  bar.innerHTML = DAYS.map((d, i) => `<button type="button" aria-pressed="false" data-i="${i}">Day ${i + 1}</button>`).join('');
+  const tabs = $$('.days button');
+  const show = i => {
+    press(tabs, tabs[i]);
+    const [h, read, cmd, look] = DAYS[i];
+    box.innerHTML = `<h3>Day ${i + 1}: ${h}</h3><p><b>Read.</b> ${read}</p><p><b>Run.</b></p><pre class="code" tabindex="0"><code>${esc(cmd)}</code></pre><p><b>Look for.</b> ${look}</p><label><input type="checkbox" ${done.has(i) ? 'checked' : ''}> I did day ${i + 1}</label>`;
+    on(box.querySelector('input'), 'change', e => {
+      done[e.target.checked ? 'add' : 'delete'](i);
+      tabs[i].classList.toggle('done', e.target.checked);
+      tabs[i].setAttribute('aria-label', `Day ${i + 1}${e.target.checked ? ', done' : ''}`);
+      out.textContent = `${done.size} of 5 days done. This is not saved when you leave the page.`;
+    });
+  };
+  tabs.forEach(b => on(b, 'click', () => show(Number(b.dataset.i))));
+  out.textContent = '';
+  show(0);
+}
+})();
+</script>

@@ -1,0 +1,365 @@
+{
+ "path": "signer/winstore_windows.go",
+ "title": "Talking to Windows about your token",
+ "summary": "Finds a certificate in the Windows certificate store and signs with its private key, which usually lives on a USB token. Windows does the real work; this file calls its functions directly from Go, without any C code. The PIN safety rules are not here: they are in `token.go`, which wraps what this file provides.",
+ "before": [
+  "Windows keeps a **certificate store**, a list of certificates, a bit like a keyring drawer; the personal one is called `MY`. Plugging in a token makes its certificate appear there.",
+  "A **DLL** is a library file of ready-made functions that Windows ships and programs call.",
+  "A **handle** is a ticket number Windows gives you for something it keeps on its side, like a cloakroom ticket: you present it to use the thing and hand it back when done.",
+  "A **pointer** is the memory address of some data; you give Windows the address so it can read or write there."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 4,
+   "title": "Windows only",
+   "note": "This file is compiled only when building for Windows. `winstore_other.go` stands in everywhere else.",
+   "go": "`//go:build windows` is a **build constraint**: an instruction deciding whether the file is compiled at all."
+  },
+  {
+   "from": 5,
+   "to": 14,
+   "title": "Imports: the standard crypto pieces",
+   "note": "`crypto` and `x509` handle keys and certificates. `asn1` writes the standard byte format needed for ECDSA signatures, `big` handles very large numbers."
+  },
+  {
+   "from": 15,
+   "to": 20,
+   "title": "Imports: the doors into Windows",
+   "note": "`syscall` and `golang.org/x/sys/windows` are how Go talks to the operating system.",
+   "go": "`unsafe` lets code break Go's usual memory safety: convert any pointer to any other, or to a plain number. It is needed to hand memory addresses to Windows. The compiler no longer protects you there, so treat every such line with care."
+  },
+  {
+   "from": 21,
+   "to": 33,
+   "title": "Three functions from ncrypt.dll",
+   "note": "**CNG** (Cryptography API: Next Generation) is Windows' cryptography system; its key functions live in `ncrypt.dll` and are often called **NCrypt**. A **KSP** (key storage provider) is the plug-in that knows where a key is kept; for a smart card it is the Microsoft Smart Card KSP, helped by a **minidriver** from the token maker.\n\nHere three functions are looked up by name: sign a digest, release a key, set a property (used for the PIN).",
+   "go": "`var (...)` declares package-level variables. `NewLazySystemDLL` loads the library only when first used, and only from the Windows system folder, so a fake `ncrypt.dll` placed next to your program is not picked up. **cgo** is Go's bridge to C; this avoids it.",
+   "lines": {
+    "29": "Loads `ncrypt.dll` on first use.",
+    "30": "Makes a signature over a digest.",
+    "31": "Returns a key handle to Windows.",
+    "32": "Sets a named setting on a key, here the PIN."
+   }
+  },
+  {
+   "from": 34,
+   "to": 43,
+   "title": "Constants and one structure",
+   "note": "Windows options are bits you combine. `bcryptPadPKCS1` asks for the standard RSA **padding** (the fixed wrapping put around a digest before RSA signs it). `ncryptSilent` means: never show a dialog.\n\nThe struct copies the memory layout of a Windows structure that tells the padding which hash made the digest.",
+   "go": "`*uint16` points at 16-bit characters: Windows text is **UTF-16**, two bytes per basic character, ended by a zero.",
+   "lines": {
+    "36": "Asks Windows for PKCS#1 v1.5 padding.",
+    "37": "The value `0x40` is Windows' \"silent\" flag.",
+    "42": "The only field: the hash name as Windows text, for example `SHA256`."
+   }
+  },
+  {
+   "from": 44,
+   "to": 53,
+   "title": "An open key",
+   "note": "`ncryptKey` keeps what Windows lent us: `ctx` (the certificate as Windows holds it), `key` (the handle of the private key), `freeKey` (whether releasing that handle is our job), the parsed certificate, and `silent` (true when we supply the PIN ourselves). It satisfies the `tokenKey` interface from `token.go`.",
+   "why": "Locking and failure handling live in `tokenSigner`, so this type can stay a thin, direct translation to Windows calls.",
+   "lines": {
+    "49": "The private key handle.",
+    "50": "Whether we must release `key` ourselves."
+   }
+  },
+  {
+   "from": 54,
+   "to": 64,
+   "title": "OpenWindowsStore: find the certificate",
+   "note": "First, select the certificate the settings describe. `findStoreCert` returns both Windows' own record of it and Go's parsed form.",
+   "go": "A function can return several values; here two results and an error.",
+   "lines": {
+    "61": "`best` is a Windows record that we now own and must free."
+   }
+  },
+  {
+   "from": 65,
+   "to": 73,
+   "title": "Flags for getting the key",
+   "note": "Three variables that Windows will fill in, then the options: accept only a CNG key, and cache the key handle on the certificate record. With a PIN configured, also forbid dialogs.",
+   "why": "A background job has nobody to click a dialog; with a PIN given, the code sets it itself.",
+   "go": "`|` combines option bits, like ticking several boxes on one form.",
+   "lines": {
+    "70": "`ONLY_NCRYPT`: we only know how to use the modern (CNG) kind of key.",
+    "71": "A configured PIN means nobody should be prompted.",
+    "72": "`x |= y` means: add option y to x."
+   }
+  },
+  {
+   "from": 74,
+   "to": 82,
+   "title": "Ask for the private key",
+   "note": "Windows hands back a key handle; the key itself stays on the token. If it fails, free the certificate record, and if the failure is a Windows error number, wrap it in `statusError` so that `errors.Is(err, ErrNoToken)` and friends work.",
+   "go": "`&key` passes the **address** of the variable so the function can write into it. `errors.As` searches the error for one of a given type and copies it out, here a `syscall.Errno` (a Windows error number).",
+   "watch": "Windows memory is not cleaned up by Go. Every early return after `findStoreCert` has to free `best` by hand.",
+   "lines": {
+    "74": "Windows fills `key`, `spec` and `freeKey`.",
+    "76": "Give the certificate record back before leaving.",
+    "79": "Keeps the number so it can be matched to `ErrNoToken`, `ErrPIN` and so on.",
+    "81": "The message suggests the most common cause."
+   }
+  },
+  {
+   "from": 83,
+   "to": 89,
+   "title": "Check the kind and wrap it up",
+   "note": "`spec` says what sort of key came back; anything but a CNG key is refused. Then the Windows key is put inside a `tokenSigner`, which adds the mutex and the PIN safety.",
+   "lines": {
+    "87": "`silent` is true exactly when a PIN was configured.",
+    "88": "What the caller receives is the careful `tokenSigner`, not the raw key."
+   }
+  },
+  {
+   "from": 90,
+   "to": 100,
+   "title": "Only the certificate",
+   "note": "Looks up the certificate, frees Windows' record at once and returns Go's parsed copy. The private key is never requested, so there is no PIN and no dialog.",
+   "lines": {
+    "94": "Same search as for signing.",
+    "98": "`cert` stays valid after this: it was parsed from a copy of the bytes."
+   }
+  },
+  {
+   "from": 101,
+   "to": 114,
+   "title": "findStoreCert: which store",
+   "note": "Picks the store name (`MY` by default) and the location (current user or whole machine), always opening read-only. The name is converted into Windows' UTF-16 text.",
+   "why": "Read-only is enough to look and sign, and cannot damage the store.",
+   "go": "`UTF16PtrFromString` returns a pointer to a zero-terminated UTF-16 copy of a Go string (Go strings are UTF-8). It fails if the string contains a zero byte.",
+   "lines": {
+    "104": "Empty means the default store.",
+    "107": "Current user's store, read-only.",
+    "109": "Machine store replaces the user store; read-only stays.",
+    "111": "The store name in Windows' text form."
+   }
+  },
+  {
+   "from": 115,
+   "to": 125,
+   "title": "Open the store, prepare the search",
+   "note": "Opens the store and arranges for it to be closed. Then tidies the search terms: the thumbprint down to bare hex, the subject to lower case. At least one must be given, or we would be picking a certificate at random.",
+   "go": "`uintptr(unsafe.Pointer(name))` turns a Go pointer into a plain number for a system call. `defer` runs `CertCloseStore` when the function returns.",
+   "lines": {
+    "115": "`CERT_STORE_PROV_SYSTEM` means: one of Windows' own named stores.",
+    "119": "Close the store when the function ends.",
+    "121": "Keeps only hex digits, upper case.",
+    "122": "Lower case so the match ignores capitals.",
+    "123": "Refuse to guess when nothing was specified."
+   }
+  },
+  {
+   "from": 126,
+   "to": 136,
+   "title": "Walk the certificates",
+   "note": "Windows lists certificates one at a time: you pass the previous record and get the next. Every match is collected, and the choice is made after the walk. `matches` holds Windows' records, `certs` Go's parsed forms in the same order.",
+   "go": "`for { ... }` with no condition loops until `break`. `var (...)` can declare several variables at once.",
+   "watch": "Passing `prev` back to Windows releases it. That is why each match is **duplicated**: otherwise it would vanish at the next step.",
+   "lines": {
+    "132": "Pass the previous record, get the next one.",
+    "134": "Any error, including the normal \"no more items\", ends the loop."
+   }
+  },
+  {
+   "from": 137,
+   "to": 150,
+   "title": "Read and match one certificate",
+   "note": "Windows gives an address and a length. The bytes are copied into Go memory and parsed. Unreadable ones are skipped. A thumbprint, if given, must match exactly and takes priority; otherwise the subject only needs to contain your text.",
+   "go": "`unsafe.Slice(pointer, n)` makes a Go slice looking directly at `n` bytes of Windows memory. `append([]byte(nil), der...)` copies them into memory Go owns; `...` spreads a slice into separate elements. `continue` jumps to the next loop round.",
+   "why": "The copy matters: the parsed certificate keeps referring to its bytes, and Windows will reuse its own buffer.",
+   "lines": {
+    "138": "Parse Go's own copy of the bytes.",
+    "144": "Exact match on the fingerprint.",
+    "146": "Part of the owner's name is enough.",
+    "149": "Keep our own reference to every match."
+   }
+  },
+  {
+   "from": 151,
+   "to": 160,
+   "title": "Choose one",
+   "note": "When the walk ends, one match is chosen. By **thumbprint** the certificate is taken whatever its dates, because a thumbprint names one certificate. By **subject**, `pickBySubject` (in `select.go`) takes, of those valid now, the one that expires last. If none is valid it takes the one that expires last of all, so the signing code can refuse it and say why.",
+   "why": "Companies often have an old and a renewed certificate installed. A renewal that is not valid yet is passed over while the current one still works.",
+   "go": "`best, err := 0, error(nil)` declares two variables in one line. A `switch` with no value runs the first `case` whose condition is true.",
+   "lines": {
+    "157": "Only the subject search has to choose.",
+    "158": "A thumbprint was given and nothing matched."
+   }
+  },
+  {
+   "from": 161,
+   "to": 170,
+   "title": "Free the losers, return the winner",
+   "note": "Every record that was not chosen is freed. On an error all of them are. Otherwise the caller receives both forms of the chosen certificate and must free Windows' record.",
+   "watch": "Each duplicate is Windows memory that Go does not clean up, so every one that is not returned must be freed by hand.",
+   "lines": {
+    "163": "Give back a record we will not use.",
+    "169": "The first matching certificate, when a thumbprint was given."
+   }
+  },
+  {
+   "from": 171,
+   "to": 181,
+   "title": "close: give things back",
+   "note": "Releases the key handle only if Windows said it is ours to release, then the certificate record. Fields are zeroed so calling it twice does nothing.",
+   "go": "`proc.Call(...)` invokes a DLL function; every argument is passed as a `uintptr` number.",
+   "lines": {
+    "173": "When `freeKey` is false, Windows manages the handle's lifetime.",
+    "176": "Forget the handle so it cannot be reused.",
+    "178": "Freeing the certificate record also frees what Windows cached on it."
+   }
+  },
+  {
+   "from": 182,
+   "to": 195,
+   "title": "setPIN",
+   "note": "Writes the PIN into the property Windows calls `SmartCardPin`, so no dialog is needed. A non-zero result is a failure, returned as a `statusError` so `token.go` can tell whether the PIN was wrong.",
+   "go": "`&pin[0]` is the address of the first element, which is how a list is handed to Windows. `r, _, _ :=` keeps only the function's return value.",
+   "watch": "Each call with a wrong PIN can cost one of the token's few attempts. `tokenSigner` makes sure this is not repeated after a failure.",
+   "lines": {
+    "185": "Converts the PIN to UTF-16, with the ending zero.",
+    "189": "Arguments: the key, the property name, the value's address, its byte length, and no flags.",
+    "190": "The length is in bytes: number of 16-bit units times 2.",
+    "191": "Zero means success."
+   }
+  },
+  {
+   "from": 196,
+   "to": 201,
+   "title": "sign: two empty settings",
+   "note": "RSA signing needs to be told the padding style and hash; ECDSA needs neither. So both variables start empty.",
+   "go": "`unsafe.Pointer` is a pointer of no particular type."
+  },
+  {
+   "from": 202,
+   "to": 211,
+   "title": "sign: RSA padding",
+   "note": "Only for an RSA key, fill the two settings: the structure naming the hash, and the flag saying which padding it describes.",
+   "go": "`_, isRSA := x.(*rsa.PublicKey)` only asks \"is it this type?\" and drops the value.",
+   "lines": {
+    "202": "Is the certificate's key RSA?",
+    "208": "Build the padding description for Windows.",
+    "210": "Tell Windows which kind of padding the structure is."
+   }
+  },
+  {
+   "from": 212,
+   "to": 220,
+   "title": "sign: ask how big",
+   "note": "A common Windows habit: call once with no output buffer to learn the size needed, then call again with a buffer. This is the first call.",
+   "lines": {
+    "213": "Silent means no dialog may appear.",
+    "216": "Arguments: key, padding, digest address and length, output address and size, result size, flags.",
+    "217": "`0, 0` is \"no buffer yet\"; `size` receives the number of bytes required.",
+    "219": "`uint32(r)` is the Windows status number."
+   }
+  },
+  {
+   "from": 221,
+   "to": 227,
+   "title": "sign: get the signature",
+   "note": "Make room, call again, and trim to the number of bytes actually written. The signature is computed by the token; the private key never comes to the computer's memory through this code.",
+   "lines": {
+    "221": "A buffer of the size Windows asked for.",
+    "222": "Same function, this time with the buffer's address and size.",
+    "224": "Non-zero means failure.",
+    "227": "The real length can be shorter than the estimate."
+   }
+  },
+  {
+   "from": 228,
+   "to": 234,
+   "title": "Repack ECDSA signatures",
+   "note": "An ECDSA signature is two numbers, `r` and `s`. CNG returns them glued end to end, half and half. The signature format we produce (CMS) expects them as an **ASN.1 SEQUENCE**: a labelled container holding two labelled integers. So the bytes are cut in two and re-packed. RSA signatures are returned unchanged.",
+   "go": "`struct{ R, S *big.Int }{...}` is an **anonymous struct**: a type written where it is used. `asn1.Marshal` turns a Go value into ASN.1 bytes (to **marshal** is to pack into bytes). `big.Int` holds numbers far larger than any normal integer.",
+   "lines": {
+    "230": "`r` is the first half, `s` the second.",
+    "231": "Re-pack as ASN.1."
+   }
+  },
+  {
+   "from": 235,
+   "to": 248,
+   "title": "Hash names Windows understands",
+   "note": "Translates Go's hash identifier into the text name Windows expects, in UTF-16.",
+   "lines": {
+    "239": "Returns the Windows text form of the name.",
+    "247": "Any other hash is refused."
+   }
+  },
+  {
+   "from": 249,
+   "to": 262,
+   "title": "List certificates: open",
+   "note": "Used by a settings screen so a person can pick their certificate from a list. It opens the `MY` store, user or machine, read-only.",
+   "go": "`name, _ :=` ignores the error because converting the fixed text `MY` cannot fail.",
+   "lines": {
+    "257": "Fixed store name `MY`.",
+    "262": "Close the store when done."
+   }
+  },
+  {
+   "from": 263,
+   "to": 270,
+   "title": "List certificates: walk",
+   "note": "Start with an empty list and walk the store record by record, as before.",
+   "go": "`[]Info{}` is an empty list that is not `nil`, so it becomes `[]` in JSON and not `null`."
+  },
+  {
+   "from": 271,
+   "to": 277,
+   "title": "List certificates: collect",
+   "note": "Every certificate that can be parsed is described and added. Unreadable ones are left out.",
+   "go": "`if c, err := ...; err == nil` declares variables that live only inside the `if`.",
+   "lines": {
+    "272": "Parse a private copy; skip it on error.",
+    "273": "`append` adds to the end of a list and returns the new list."
+   }
+  },
+  {
+   "from": 278,
+   "to": 288,
+   "title": "Clean up a thumbprint",
+   "note": "People copy thumbprints from Windows dialogs with spaces, lower case letters or invisible characters. This keeps only `0-9` and `A-F`, so the comparison succeeds.",
+   "go": "`for _, r := range s` visits each **rune** (character) of a string. `strings.Builder` assembles a string piece by piece efficiently."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why does the code call `CertDuplicateCertificateContext` on a matching certificate?",
+   "options": [
+    "To encrypt it",
+    "Because the next enumeration step releases the previous record",
+    "To write it back into the store",
+    "Because Go requires two copies of every pointer"
+   ],
+   "answer": 1,
+   "why": "`CertEnumCertificatesInStore` frees the record you pass in, so a separate reference is needed to keep it."
+  },
+  {
+   "q": "Why is `NCryptSignHash` called twice?",
+   "options": [
+    "To sign with both RSA and ECDSA",
+    "To double check the PIN",
+    "First to learn the signature size, then to fill a buffer of that size",
+    "Because the first call always fails"
+   ],
+   "answer": 2,
+   "why": "The first call passes no buffer and only reports how many bytes are needed."
+  },
+  {
+   "q": "You select by subject. The current certificate and its renewal, which only starts next week, both match. Which is picked?",
+   "options": [
+    "The renewal, because it ends later",
+    "The current one, because the renewal is not valid yet",
+    "Neither, it is an error",
+    "The one Windows lists first"
+   ],
+   "answer": 1,
+   "why": "Only certificates valid now compete on their end date. The renewal is considered only when no match is valid."
+  }
+ ],
+ "try": "You cannot run this on Linux, but you can make Go type-check it for Windows: `GOOS=windows go vet ./signer` (no output means success)."
+}

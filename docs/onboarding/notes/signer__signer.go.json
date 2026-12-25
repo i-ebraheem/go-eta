@@ -1,0 +1,304 @@
+{
+ "path": "signer/signer.go",
+ "title": "The hand that holds the pen",
+ "summary": "Electronic invoices to the Egyptian Tax Authority (ETA) must be digitally signed. This file defines what a **signer** is (something that owns a secret key and can sign with it), how to pick one from settings, and small tools to describe and test it. Package `cades` uses a signer to build the full signature, and `invoice` uses both.",
+ "before": [
+  "A **private key** is a secret number only you have; the matching **public key** is safe to show anyone and can check what the private key signed, like a wax seal that anyone can compare but only your ring can press.",
+  "A **certificate** is a file that says \"this public key belongs to this company\", issued with a start date and an end date, like an ID card for the key.",
+  "A **digest** (or hash) is a short fingerprint of some data: change one letter of the data and the fingerprint changes completely.",
+  "A **USB token** or **smart card** is a small device that keeps a private key inside and signs for you, without ever letting the key out."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 13,
+   "title": "What the package promises",
+   "note": "This comment is the map of the package. A **signer** does two things: it shows its certificate, and it signs a digest that somebody else already computed. It does not know what an invoice is, and it does not build the surrounding signature format (called **CMS**, with a profile called **CAdES-BES**). That is package `cades`.\n\nTwo kinds exist: a **PKCS#12** file (`.pfx` or `.p12`, a password-locked box holding key and certificate) and the **Windows certificate store** (Windows' own list of certificates, where a USB token shows up). Both are pure Go: no C compiler is needed to build (`CGO_ENABLED=0`).\n\nBecause a signer only ever needs a digest, the comment says a remote signer could be added later by sending the digest elsewhere. It is not implemented here.",
+   "go": "A comment placed directly above `package signer` is the package documentation. Every file in a folder starts with the same `package` name."
+  },
+  {
+   "from": 14,
+   "to": 27,
+   "title": "Imports",
+   "note": "All of these come with Go itself. The `crypto/...` packages supply the maths: RSA and ECDSA are the two families of keys handled here, SHA-256 makes digests, `x509` reads certificates, `rand` supplies randomness that cannot be guessed.",
+   "go": "`import (...)` lists the packages this file uses. You later write `rsa.PublicKey`, meaning `PublicKey` from package `rsa`. Go refuses to compile if you import something and do not use it."
+  },
+  {
+   "from": 28,
+   "to": 38,
+   "title": "The Signer interface",
+   "note": "Three abilities make a signer. `Certificate` hands out the ID card. `SignDigest` presses the seal onto a fingerprint. `Close` puts the pen down, releasing whatever the operating system lent us.\n\nThe comment also fixes the output shape, which differs by key family. **RSA** keys give a `PKCS#1 v1.5` signature (one block of bytes). **ECDSA** keys give two numbers, `r` and `s`, packed in **ASN.1** (a standard way to write structured data as bytes).",
+   "why": "Everything above this package only knows these three methods, so a file on disk and a hardware token are interchangeable.",
+   "go": "An **interface** is a list of methods. Any type that has all of them satisfies it automatically; there is no `implements` keyword. `ctx context.Context` is the usual Go way to let a caller cancel or time out a slow operation. `([]byte, error)` means the function returns two things: the result and, if it failed, an error.",
+   "lines": {
+    "32": "`*x509.Certificate` is a pointer to a parsed certificate. **End-entity** means the certificate of the signer itself, not of the authority that issued it.",
+    "34": "The comment states which signature format each key family produces.",
+    "35": "You pass the digest and say which hash function made it. The signer never sees the original document.",
+    "37": "Frees what the signer holds; calling it again is allowed."
+   }
+  },
+  {
+   "from": 39,
+   "to": 48,
+   "title": "Settings: kind and file",
+   "note": "`Config` is the settings form an application fills in. `Kind` picks the type of signer. For a PKCS#12 signer you give either a path to the file or its bytes, plus the password.",
+   "why": "The secret fields are marked so they never appear when the settings are turned into JSON. You can save the settings to a database and keep passwords somewhere safer.",
+   "go": "A **struct** is a group of named fields. The text in backquotes after a field is a **tag**: `json:\"kind\"` names the field in JSON, and `json:\"-\"` means never write or read it.",
+   "lines": {
+    "44": "Either `pkcs12` or `windows_store`, see the constants below.",
+    "47": "The file's content holds the private key, so it is left out of JSON.",
+    "48": "The password is left out too."
+   }
+  },
+  {
+   "from": 49,
+   "to": 62,
+   "title": "Settings: Windows store and PIN",
+   "note": "For a certificate in the Windows store you pick it by **thumbprint** (the SHA-1 fingerprint of the certificate, written in hex) or by part of its **subject** (the owner's name printed inside). If a subject matches several certificates, a currently valid one is preferred (see `select.go`). `Store` is `MY` (Windows' name for the personal store) unless you say otherwise.\n\n`PIN` is the token's short secret code. If you give it, no dialog pops up, which a background job needs. If you leave it empty, the token's own software may ask a human.",
+   "watch": "A token **locks itself** after a few wrong PINs, like a bank card at a cash machine. So the PIN is not written to JSON, and the comment tells you to throw away a saved PIN after `ErrPIN`, otherwise every restart of your program spends one more attempt.",
+   "lines": {
+    "56": "`LocalMachine` means the certificate is installed for the whole computer, not just the current user.",
+    "61": "`json:\"-\"`: the PIN never goes into stored settings."
+   }
+  },
+  {
+   "from": 63,
+   "to": 75,
+   "title": "Names and errors",
+   "note": "The two allowed values of `Kind`, then two errors with fixed identities. `ErrNotConfigured` means nobody chose a signer. `ErrUnsupported` means you asked for the Windows store on another operating system.",
+   "why": "A caller can ask \"is it exactly this error?\" with `errors.Is` and react, for example by showing a setup screen, without comparing message text.",
+   "go": "`const` declares values that never change. `var ErrX = errors.New(...)` creates one error value that everybody shares; this pattern is called a **sentinel error**.",
+   "lines": {
+    "66": "The value to put in `Kind` for a certificate file.",
+    "67": "The value for the Windows certificate store, where tokens appear."
+   }
+  },
+  {
+   "from": 76,
+   "to": 86,
+   "title": "Open: the PKCS#12 branch",
+   "note": "`Open` turns settings into a working signer. For a PKCS#12 signer, bytes given directly win over a path. With neither, you get a clear message.",
+   "go": "`switch` picks one branch by value; unlike in many languages, Go does not fall through into the next `case`. `nil` means \"nothing\", here no signer.",
+   "lines": {
+    "78": "Choose by the text in `Kind`.",
+    "80": "`len` of an empty or missing byte list is 0, so this asks \"were bytes provided?\".",
+    "84": "`errors.New` makes a new error from a message.",
+    "86": "Reads the file from disk and decodes it (see `pkcs12.go`)."
+   }
+  },
+  {
+   "from": 87,
+   "to": 94,
+   "title": "Open: the other branches",
+   "note": "The Windows store has its own opener, which exists in two versions, one per operating system. An empty kind means not set up yet, and anything else is a typo in the settings.",
+   "lines": {
+    "88": "Which `OpenWindowsStore` you get is decided when the program is built, not while it runs.",
+    "90": "No kind at all: the application has not been set up.",
+    "92": "`%q` prints the text with quotes around it, so stray spaces are visible."
+   }
+  },
+  {
+   "from": 95,
+   "to": 104,
+   "title": "Look without touching the key",
+   "note": "Screens often need only the certificate, for example to warn that it expires next month. For a Windows store signer this reads the certificate alone: no token interaction, no PIN. With no kind set, it says so.",
+   "why": "Asking for a PIN just to show an expiry date would annoy people, and a wrong stored PIN would burn one of the token's few attempts.",
+   "lines": {
+    "101": "Reads only the public certificate from the store."
+   }
+  },
+  {
+   "from": 105,
+   "to": 111,
+   "title": "Peek: every other kind",
+   "note": "For a PKCS#12 signer it opens the signer, takes the certificate and closes it again.",
+   "go": "`defer s.Close()` schedules the call to run when the function returns, however it returns. It keeps the cleanup next to the opening.",
+   "lines": {
+    "105": "Only the PKCS#12 kind (or an unknown kind, which `Open` rejects) reaches this line. For PKCS#12 this does decode the file with its password; there is no token involved.",
+    "109": "Close again when the function returns.",
+    "110": "The certificate stays usable after closing: it is plain public data."
+   }
+  },
+  {
+   "from": 112,
+   "to": 122,
+   "title": "A certificate, summarised",
+   "note": "`Info` is the human-friendly version of a certificate for a settings page: who owns it (`Subject`), who issued it (`Issuer`), its serial number, thumbprint, validity window and key type.",
+   "go": "`time.Time` is Go's type for a moment in time. The `json` tags give each field its name when sent to a user interface."
+  },
+  {
+   "from": 123,
+   "to": 132,
+   "title": "Describe: the key type",
+   "note": "Fills an `Info`. The only tricky part is the key type: an RSA key is described by its size in bits (`RSA 2048`), an ECDSA key by the name of its **curve** (the particular mathematical shape it uses, such as `P-256`).",
+   "go": "`switch k := cert.PublicKey.(type)` is a **type switch**: the field can hold different types, and each `case` runs for one of them, with `k` already having that type.",
+   "lines": {
+    "126": "`%T` prints a value's type name. This is the fallback text for a key that is neither RSA nor ECDSA.",
+    "127": "`k` is the key, already typed as RSA or ECDSA inside each case.",
+    "129": "`N` is the big number at the heart of an RSA key; its bit length is the key size.",
+    "131": "The curve's name, for example `P-256`."
+   }
+  },
+  {
+   "from": 133,
+   "to": 137,
+   "title": "Describe: fill in the fields",
+   "note": "The rest is copied straight from the certificate: names, serial, thumbprint and the two dates that bound its validity.",
+   "lines": {
+    "134": "The serial number is printed in base 16 (hex), upper case.",
+    "135": "`cert.NotBefore` and `cert.NotAfter` bound the validity period."
+   }
+  },
+  {
+   "from": 138,
+   "to": 142,
+   "title": "Thumbprint",
+   "note": "Computes the fingerprint Windows shows for a certificate: SHA-1 over the certificate's raw bytes, printed in upper-case hex, 40 characters. **DER** is the exact byte encoding of a certificate, the one form everybody hashes, so everybody gets the same result.\n\nSHA-1 is used here only as a label to find a certificate, not to protect anything.",
+   "lines": {
+    "141": "`%X` prints bytes as upper-case hex. `sha1Sum` lives in `pkcs12.go`."
+   }
+  },
+  {
+   "from": 143,
+   "to": 154,
+   "title": "Test: sign something random",
+   "note": "Is the token plugged in, is the PIN right, does the key match the certificate? The honest way to know is to sign something. `Test` makes 32 random bytes, hashes them, and asks the signer to sign the digest.",
+   "watch": "This uses the real key, so on a token it can spend a PIN attempt if the stored PIN is wrong.",
+   "go": "`digest[:]` turns the fixed-size array returned by `sha256.Sum256` into a slice (a view of a list of bytes), which is what functions usually accept. `_, _ =` throws both results away on purpose.",
+   "lines": {
+    "147": "Ask the signer which certificate it claims.",
+    "151": "`make([]byte, 32)` creates a list of 32 zero bytes, then `rand.Read` fills it.",
+    "152": "`crypto/rand` is the secure random source.",
+    "154": "The private key is used here."
+   }
+  },
+  {
+   "from": 155,
+   "to": 162,
+   "title": "Test: verify the result",
+   "note": "Signing without error is not enough. The signature is checked against the public key in the certificate. Even on failure the `Info` is returned with the error, so a screen can still show which certificate was tried.",
+   "go": "`fmt.Errorf` with `%w` **wraps** an error: it adds context and keeps the original reachable for `errors.Is`.",
+   "lines": {
+    "158": "Check with the public key that the signature really matches."
+   }
+  },
+  {
+   "from": 163,
+   "to": 168,
+   "title": "Verify: RSA",
+   "note": "The counter-check of `SignDigest`. Using only the public key, it answers: was this digest signed by the matching private key? `cades` also calls it.",
+   "lines": {
+    "166": "Branch on the kind of public key inside the certificate.",
+    "168": "RSA: returns `nil` when the signature is good."
+   }
+  },
+  {
+   "from": 169,
+   "to": 177,
+   "title": "Verify: ECDSA and the rest",
+   "note": "ECDSA has its own check. A key family the code does not know is an error.",
+   "lines": {
+    "170": "ECDSA answers yes or no, so the function turns a no into an error.",
+    "175": "Any other key family is refused, not silently accepted."
+   }
+  },
+  {
+   "from": 178,
+   "to": 185,
+   "title": "What can go wrong with a token",
+   "note": "Four named failures that matter to a person: wrong PIN, locked token, token not there, and somebody pressed cancel. The code that decides which is which lives in `token.go`.",
+   "watch": "`ErrPIN` is deliberately broad. When a PIN was supplied and something fails in a way that cannot be told apart from a wrong PIN, it is also reported as `ErrPIN`, and that signer never uses the key again. Being over-careful costs a restart; being under-careful can lock the token.",
+   "lines": {
+    "185": "Wrong, or possibly wrong, PIN."
+   }
+  },
+  {
+   "from": 186,
+   "to": 193,
+   "title": "The other three",
+   "note": "A locked token, a missing token or reader, and a cancelled prompt or operation.",
+   "lines": {
+    "188": "Too many wrong attempts: the token itself has locked.",
+    "190": "Plug the device in and try again.",
+    "192": "A person, or the program, stopped the signing."
+   }
+  },
+  {
+   "from": 194,
+   "to": 200,
+   "title": "A signer whose key is in memory",
+   "note": "`keySigner` is the simple signer: the private key sits in your program's memory, next to its certificate.",
+   "go": "`crypto.Signer` is a standard Go interface for \"a private key that can sign\". The lower-case name `keySigner` makes the type private to this package; names starting with a capital letter are public."
+  },
+  {
+   "from": 201,
+   "to": 210,
+   "title": "FromKey checks the pair",
+   "note": "`FromKey` builds a `keySigner`, but first checks that both parts are present and that the key and certificate belong together.",
+   "why": "A mismatched pair would produce signatures that nobody can verify with that certificate. Better to fail when loading than after sending an invoice.",
+   "lines": {
+    "203": "Without both halves there is nothing to build.",
+    "206": "Compares the public half of the private key with the public key inside the certificate.",
+    "209": "`&keySigner{...}` creates the struct and returns a pointer to it."
+   }
+  },
+  {
+   "from": 211,
+   "to": 216,
+   "title": "keySigner's three methods",
+   "note": "These three methods make `keySigner` a `Signer`. There is nothing to close for a key in memory, and signing is delegated to Go's standard library.",
+   "go": "A function with `(k *keySigner)` before its name is a **method** on that type. The `_` in place of a parameter name says it is accepted but ignored: signing in memory is instant, so there is nothing to cancel.",
+   "lines": {
+    "212": "Hands back the stored certificate.",
+    "213": "Nothing to release.",
+    "215": "`rand.Reader` supplies the randomness some signing methods need. Passing the hash `h` tells RSA which label to put in the signature."
+   }
+  },
+  {
+   "from": 217,
+   "to": 224,
+   "title": "Do the two public keys match?",
+   "note": "Go's public key types have an `Equal` method, but the type `crypto.PublicKey` does not promise it. So the code asks at run time whether this value has one. If it does not, the keys are treated as different.",
+   "go": "`a.(eq)` is a **type assertion**: \"does `a` also satisfy this interface?\". The two-result form `e, ok :=` sets `ok` to false instead of crashing when the answer is no. An interface can be declared right inside a function.",
+   "lines": {
+    "220": "`e` is the same key, now usable through its `Equal` method."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "What does a `Signer` receive when asked to sign an invoice?",
+   "options": [
+    "The whole invoice as JSON",
+    "A digest (fingerprint) computed by the caller, plus which hash made it",
+    "The CAdES-BES structure to fill in",
+    "The certificate and the PIN"
+   ],
+   "answer": 1,
+   "why": "`SignDigest(ctx, digest, hash)` only sees the fingerprint, which is why a token or even a remote machine can do the signing."
+  },
+  {
+   "q": "Why are `Password` and `PIN` tagged `json:\"-\"`?",
+   "options": [
+    "They are too long for JSON",
+    "They are computed, not configured",
+    "So storing or sending the settings as JSON never includes the secrets",
+    "JSON cannot hold text"
+   ],
+   "answer": 2,
+   "why": "The application can save the settings and keep the secrets elsewhere, or only in memory."
+  },
+  {
+   "q": "What does `PeekCertificate` avoid for a Windows store signer?",
+   "options": [
+    "Using the private key, so no token or PIN interaction",
+    "Reading the certificate at all",
+    "Returning errors",
+    "Checking which operating system it runs on"
+   ],
+   "answer": 0,
+   "why": "It only reads the public certificate, which is enough to show expiry dates."
+  }
+ ],
+ "try": "Watch a PKCS#12 signer be built from bytes and from a file, then sign and verify with an ECDSA key: `go test ./signer -run 'TestLoadPKCS12/ECDSA' -v`"
+}

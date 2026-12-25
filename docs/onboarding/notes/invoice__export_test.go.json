@@ -1,0 +1,40 @@
+{
+ "path": "invoice/export_test.go",
+ "title": "Selling abroad, and the optional blocks",
+ "summary": "Tests for export invoices and notes (types `ei`, `ec`, `ed`) and for the optional payment, delivery and delivery date fields.",
+ "before": [
+  "An **export** is a sale to a buyer outside Egypt, with its own document types and extra required fields.",
+  "`testInput`, `amt` and `wantCodes` come from `build_test.go`."
+ ],
+ "segments": [
+  {
+   "from": 1, "to": 21, "title": "A sample export",
+   "note": "Starts from the domestic sample and changes what an export needs: a foreign buyer (`F`) in Ireland, a delivery date, dollars at 50, and a weight on the line.",
+   "go": "All `_test.go` files of a package share their helpers."
+  },
+  {
+   "from": 22, "to": 48, "title": "Fields, copies and order",
+   "note": "Payment and delivery are set, then the gross weight variable is changed after `Build` to show the document kept its own copy. Each `strings.Cut` searches only the text after the previous match, so the keys must appear in this order.",
+   "why": "The order matters here because the test follows the tables in ETA's SDK.",
+   "go": "`strings.Cut(s, sep)` splits `s` at the first `sep` and says whether it was found."
+  },
+  {
+   "from": 49, "to": 59, "title": "Export notes",
+   "note": "Export credit and debit notes need references too. Unused payment and delivery blocks stay absent."
+  },
+  {
+   "from": 60, "to": 86, "title": "What an export refuses",
+   "note": "References on a plain invoice, no delivery date, a buyer in Egypt, a seller outside it and missing weights are reported together. Then buyers of type `B` or `P`, a foreign buyer without ID and name, and the type written `EI` are refused."
+  },
+  {
+   "from": 87, "to": 104, "title": "Empty blocks change nothing",
+   "note": "Building with empty `Payment` and `Delivery` values must give the same bytes as building without them."
+  },
+  {
+   "from": 105, "to": 117, "title": "Domestic delivery fields",
+   "note": "A home invoice may carry a delivery date and payment terms. Then a badly written date, a weight on a domestic line, a country name in place of a 2 letter code and a negative weight are all refused."
+  }
+ ],
+ "quiz": [],
+ "try": "Run the export test: `go test ./invoice -run TestBuildExport -v`."
+}

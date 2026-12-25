@@ -1,0 +1,112 @@
+{
+ "path": "invoice/build_test.go",
+ "title": "The arithmetic and the rules, pinned down",
+ "summary": "Tests for `Build`: which numbers it produces, how booked values are kept, and which mistakes it reports. It is the best place to see worked examples.",
+ "before": [
+  "**Booked** values are figures your accounting system already recorded, usually rounded.",
+  "Amounts have 5 decimals and halves round away from zero."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 38,
+   "title": "Helpers and a sample invoice",
+   "note": "`amt` and `ptr` turn text into amounts; `vat` makes a 14% VAT tax. `testInput` is a pound invoice with two lines, booked figures and an extra discount of 10. Its lowercase country and buyer branch ID are there to be cleaned by `Build`.",
+   "go": "`time.FixedZone(\"EET\", 2*3600)` is a zone two hours ahead of UTC, so 08:30 becomes 06:30Z.",
+   "lines": {
+    "14": "Returns a pointer, for the optional fields."
+   }
+  },
+  {
+   "from": 39,
+   "to": 75,
+   "title": "Booked values are kept",
+   "note": "The header, the parties and every number are compared. Line 0 keeps its booked net, so the discount becomes 1404.3185 and not the computed 1404.31996. Line 1 has no discount and a booked net above quantity times price, so its sales total is the net.",
+   "go": "Amounts can be compared with `!=` because `eta.Amount` holds a single integer."
+  },
+  {
+   "from": 76,
+   "to": 93,
+   "title": "The JSON",
+   "note": "Checks that certain keys appear with exact values and that `amountSold`, `references`, `signatures` and newlines do not."
+  },
+  {
+   "from": 94,
+   "to": 126,
+   "title": "Rounding edge cases",
+   "note": "A tiny discount rate with a booked net above the price must give a discount of zero, never negative. Without booked values, the computed numbers carry 5 decimals."
+  },
+  {
+   "from": 127,
+   "to": 157,
+   "title": "Foreign currency",
+   "note": "In dollars at 48.25, the unit price is converted to pounds and the original is kept. Totals and the extra discount are converted. Booked values are refused."
+  },
+  {
+   "from": 158,
+   "to": 194,
+   "title": "Credit notes, withholding, and `wantCodes`",
+   "note": "A credit note without references fails. With one, it also adds T4, **withholding tax**, which is subtracted from the line total. `wantCodes` checks that the given fields have the given codes.",
+   "watch": "`wantCodes` ignores extra errors. It proves that these problems are reported, not that there are no others.",
+   "go": "`errors.As` pulls the `eta.FieldErrors` out of the `error` value."
+  },
+  {
+   "from": 195,
+   "to": 221,
+   "title": "Everything at once",
+   "note": "An input broken in many places must report all of them together and return no document. The third line's huge numbers show overflow being caught instead of wrapping around."
+  },
+  {
+   "from": 222,
+   "to": 247,
+   "title": "Value difference, fees, NoTax",
+   "note": "With net 100, value difference 10 and a fee of 20, VAT is 14% of 130, that is 18.2. The line total 133.2 is 100 plus 18.2 plus 20 minus the items discount 5. A line with no taxes fails unless `NoTax` is set."
+  },
+  {
+   "from": 248,
+   "to": 282,
+   "title": "Who must be named",
+   "note": "A person buying just under 25,000 needs nothing; at exactly 25,000 an ID and name. The threshold can be changed or turned off, and a negative one is refused.",
+   "go": "`build` is a closure whose second argument is a function that changes the input, so each case states only its difference."
+  },
+  {
+   "from": 283,
+   "to": 291,
+   "title": "The issuer check alone",
+   "note": "`ValidateIssuer` accepts the sample seller, then reports a missing ID and activity code."
+  },
+  {
+   "from": 292,
+   "to": 325,
+   "title": "Discount as an amount",
+   "note": "Two helpers build a one line invoice and check its five figures. The first case uses a discount of 33333.33, which no 5 decimal percentage gives exactly, and checks the JSON shows rate 0."
+  },
+  {
+   "from": 326,
+   "to": 360,
+   "title": "Booked nets and foreign discounts",
+   "note": "A booked net changes the discount, and one above the sales removes it. Then a euro invoice is checked. In the last case rounding during conversion makes the discount (0.00004) larger than the sales (0.00003), and the test expects it to be cut back to the sales, leaving a net of 0.",
+   "watch": "This is the cap in `build.go` that limits a discount to the sales. The amounts are tiny on purpose: only there does rounding to 5 decimals make the two differ this way."
+  },
+  {
+   "from": 361,
+   "to": 372,
+   "title": "Refused discounts",
+   "note": "A rate together with an amount, a discount larger than the line (in pounds and in euros) and a negative one are each rejected."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "`wantCodes` passes. What does that show?",
+   "options": [
+    "Exactly those errors were reported",
+    "No document was built and nothing else went wrong",
+    "At least those fields have those codes; there may be other errors",
+    "The error messages match word for word"
+   ],
+   "answer": 2,
+   "why": "It loops over the wanted fields only."
+  }
+ ],
+ "try": "Run the 25,000 rule test: `go test ./invoice -run TestPersonIDThreshold -v`."
+}

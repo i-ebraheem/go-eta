@@ -1,0 +1,247 @@
+<!-- {"id":"http-client","title":"Talking to ETA","minutes":15,"line":"core"} -->
+<section class="chapter" id="ch-http-client" data-line="core">
+<h1>Talking to ETA</h1>
+<p class="lede">Every call needs a short-lived pass, the calls must not come too fast, and every failure must be told apart from every other. One type, <code>Client</code>, takes care of it.</p>
+
+<h2>The pass: an access token</h2>
+<p>You first send your client ID and secret to ETA's identity service. It answers with an <b>access token</b> (also called a <button type="button" class="term" data-term="bearer-token">bearer token</button>: whoever carries it is let in) and says how many seconds it lasts. Every later request shows the token. Think of a day pass at a building's front desk.</p>
+<p>go-eta keeps it, and replaces it 5 minutes before it expires, or half-way through for very short lives (<a class="src" href="#/read/client.go?L=418">client.go:418</a>). Without that, a long request could start with a pass that is about to run out.</p>
+
+<h2>Ride the sequence</h2>
+<p>Choose a situation and step through it. Time runs downwards.</p>
+<figure class="diagram">
+<div class="row" role="group" aria-label="Situation">
+<button type="button" class="btn ghost small" data-sc="share">Two callers, no token yet</button>
+<button type="button" class="btn ghost small" data-sc="refused">Token refused (401)</button>
+<button type="button" class="btn ghost small" data-sc="pace">Too fast</button>
+<button type="button" class="btn ghost small" data-sc="limit">ETA says slow down (429)</button>
+</div>
+<div class="row"><button type="button" class="btn small" data-a="next">Next step</button><button type="button" class="btn ghost small" data-a="prev">Back</button><span class="note" data-o="count"></span></div>
+<p class="say" aria-live="polite"></p>
+<svg role="img" aria-label="Sequence diagram between two callers, the Client and ETA"></svg>
+</figure>
+<h3>One request for many callers</h3>
+<p>The first caller that finds no token starts a "flight". Later ones find it and wait on its channel. If the first caller gives up, the flight is marked abandoned and a waiter starts a new one, so one impatient caller cannot fail the others.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/client.go?L=337">client.go, lines 337 to 351</a></figcaption><pre class="code" data-src="client.go" data-from="337" data-to="351" tabindex="0"><code>func (c *Client) runFlight(ctx context.Context, f *tokenFlight) {
+	var refresh time.Time
+	defer func() {
+		c.mu.Lock()
+		if f.err == nil {
+			c.token, c.refresh = f.token, refresh
+		}
+		c.flight = nil
+		c.mu.Unlock()
+		close(f.done)
+	}()
+	f.token, refresh, f.err = c.requestToken(ctx)
+	f.abandoned = f.err != nil &amp;&amp; ctx.Err() != nil
+}
+</code></pre></figure>
+
+<h3>Pacing (throttling)</h3>
+<p><button type="button" class="term" data-term="throttling">Throttling</button> means holding yourself back. API calls are spaced 200 ms apart by default, document searches 2 s apart. Each caller reserves the next free slot and sleeps until it. The token request is not paced.</p>
+
+<h3>One retry after 401</h3>
+<p>A 401 means "I do not accept this token". The client forgets that token, but only if nobody has already replaced it, and tries once more (<a class="src" href="#/read/client.go?L=489">client.go:489</a>). It does not retry anything else itself. Waiting out a 429 or an outage is the <a href="#/learn/queue">queue's</a> job.</p>
+
+<h2>Which kind of failure was it?</h2>
+<p>If no answer arrives at all, you get an ordinary error. If ETA answers with anything outside 200 to 299, you get an <a class="src" href="#/read/errors.go?L=65">APIError</a>, and its <code>Kind()</code> says what to do about it. Pick a status.</p>
+<div class="panel kinds">
+<div class="row" role="group" aria-label="HTTP status"></div>
+<p class="out" data-o="kind" aria-live="polite"></p>
+</div>
+<figure class="snip"><figcaption><a class="src" href="#/read/errors.go?L=96">errors.go, lines 96 to 114</a></figcaption><pre class="code" data-src="errors.go" data-from="96" data-to="114" tabindex="0"><code>func (e *APIError) Kind() ErrorKind {
+	switch s := e.Status; {
+	case e.Code == "DuplicateSubmission" || s == http.StatusUnprocessableEntity &amp;&amp; !e.Token:
+		return KindDuplicate
+	case s == http.StatusTooManyRequests || s == http.StatusServiceUnavailable:
+		return KindRateLimited
+	case s &gt;= 500 || s == http.StatusRequestTimeout:
+		return KindServer
+	case s == http.StatusUnauthorized || s == http.StatusForbidden || e.Token &amp;&amp; s &gt;= 400:
+		return KindAuth
+	case s == http.StatusRequestEntityTooLarge || e.Code == "MaximumSizeExceeded":
+		return KindTooLarge
+	case s == http.StatusBadRequest:
+		return KindBadRequest
+	case s == http.StatusNotFound:
+		return KindNotFound
+	}
+	return KindOther
+}</code></pre></figure>
+<p class="note">The comment above it says it plainly: the mapping follows the SDK and has not been confirmed against the real ETA.</p>
+
+<h2>Secrets stay out</h2>
+<p>Error texts and observed responses are scrubbed of the secret and the token before they reach you (<a class="src" href="#/read/client.go?L=560">client.go:560</a>), and redirects are not followed, which would carry credentials somewhere else.</p>
+
+<h2>Clock skew</h2>
+<p>Your computer's clock and ETA's clock are never exactly equal. The difference is the <button type="button" class="term" data-term="clock-skew">clock skew</button>. The client reads the <code>Date</code> header of each answer and remembers <code>ETA time minus your time</code> (<a class="src" href="#/read/client.go?L=267">client.go:267</a>).</p>
+<figure class="diagram">
+<label class="field">ETA's clock compared with yours: <span data-o="skewv"></span>
+<input type="range" min="-600" max="600" step="30" value="-120" data-in="skew"></label>
+<svg viewBox="0 0 340 120" role="img" aria-label="Your clock and ETA's clock on two timelines">
+<path d="M20 40H320" stroke="var(--l-tools)" stroke-width="7" stroke-linecap="round"/>
+<path d="M20 90H320" stroke="var(--l-core)" stroke-width="7" stroke-linecap="round"/>
+<text x="20" y="22" class="dim">your clock</text><text x="20" y="114" class="dim">ETA's clock</text>
+<circle cx="170" cy="40" r="9" fill="var(--surface)" stroke="var(--ink)" stroke-width="4"/>
+<circle cx="170" cy="90" r="9" fill="var(--surface)" stroke="var(--ink)" stroke-width="4" data-el="eta"/>
+<path d="M170 50L170 80" stroke="var(--ink)" stroke-width="2" stroke-dasharray="4 4" data-el="link"/>
+<text x="170" y="18" text-anchor="middle">12:00:00</text>
+<text x="170" y="114" text-anchor="middle" data-el="etat"></text>
+</svg>
+<p class="note" data-o="skew" aria-live="polite"></p>
+</figure>
+<p>go-eta uses the skew to judge cancellation and rejection windows by ETA's clock (<a class="src" href="#/read/invoice/transport.go?L=125">invoice/transport.go:125</a>). It does not change the issue time on your documents: ETA refuses dates in the future, so allow for this yourself.</p>
+</section>
+<style>
+#ch-http-client a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-http-client figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-http-client figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-http-client figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-http-client .diagram svg{width:100%;overflow:visible}
+#ch-http-client .diagram svg text{fill:var(--ink)}
+#ch-http-client .diagram svg .dim{fill:var(--ink-2)}
+#ch-http-client .diagram svg .mono{font-family:var(--font-mono)}
+#ch-http-client .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-http-client .row.tight{margin:0}
+#ch-http-client .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-http-client .note{font-size:.9rem;color:var(--ink-2)}
+#ch-http-client .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-http-client details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-http-client summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-http-client details[open]>summary{margin-bottom:10px}
+
+#ch-http-client .diagram svg{max-width:520px}
+#ch-http-client svg .lane{stroke:var(--rule);stroke-width:5;stroke-linecap:round}
+#ch-http-client svg .head{fill:var(--surface);stroke:var(--line);stroke-width:3}
+#ch-http-client svg text{font-size:12px}
+#ch-http-client svg .msg+text{paint-order:stroke;stroke:var(--surface);stroke-width:6px;stroke-linejoin:round}
+#ch-http-client svg .msg{stroke:var(--ink-2);stroke-width:2.5;fill:none}
+#ch-http-client svg .msg.back{stroke-dasharray:6 4}
+#ch-http-client svg .now .msg{stroke:var(--line);stroke-width:4.5}
+#ch-http-client svg .now text{font-weight:800}
+#ch-http-client svg .box{fill:var(--line-soft);stroke:var(--line);stroke-width:2}
+#ch-http-client .say{min-height:4.8em;margin:0 0 8px}
+#ch-http-client .kinds .out{font-family:var(--font-body);font-size:1rem;margin:0}
+#ch-http-client .kinds button{font-family:var(--font-mono)}
+</style>
+<script>
+(()=>{
+const ID = 'http-client';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+const LANES = ['Caller A', 'Caller B', 'Client', 'ETA'], X = [42, 122, 218, 318];
+/* a step: [from, to, label, explanation, reply?]; from === to is a note on a lane */
+const SC = {
+  share: [
+    [0, 2, 'Do(...)', 'A asks for something. There is no token yet.'],
+    [2, 3, 'token request', 'The client starts a flight: one request to the identity service.'],
+    [1, 2, 'Do(...)', 'B arrives while the flight is in the air.'],
+    [1, 1, 'waits', 'B finds the flight and waits on its done channel. No second token request.'],
+    [3, 2, '200 token', 'ETA answers with a token and expires_in.', 1],
+    [2, 2, 'close(done)', 'The client caches the token and closes the channel, which wakes every waiter.'],
+    [2, 3, 'GET (A)', 'A\'s real request goes out, with the token.'],
+    [2, 3, 'GET (B)', 'Then B\'s, in the next pacing slot, with the same token.'],
+  ],
+  refused: [
+    [0, 2, 'Do(...)', 'A asks. A token is cached and not yet due for renewal.'],
+    [2, 3, 'POST + token', 'The request goes out.'],
+    [3, 2, '401', 'ETA does not accept the token.', 1],
+    [2, 2, 'drop token', 'The client forgets it, only if it is still the one that was refused.'],
+    [2, 3, 'token request', 'A fresh token is requested.'],
+    [3, 2, '200 token', 'A new token arrives.', 1],
+    [2, 3, 'POST + token', 'The same body is sent once more. A second 401 is returned as an error.'],
+    [3, 0, '200', 'This time it works.', 1],
+  ],
+  pace: [
+    [0, 2, 'Do(...)', 'A asks. Its slot is now.'],
+    [2, 3, 'GET (A)', 'A\'s request goes out at time 0.'],
+    [1, 2, 'Do(...)', 'B asks a moment later.'],
+    [2, 2, 'wait 200 ms', 'B\'s slot is 200 ms after A\'s. The client sleeps, or stops if B\'s context ends.'],
+    [2, 3, 'GET (B)', 'B\'s request goes out, spaced from A\'s.'],
+  ],
+  limit: [
+    [0, 2, 'Do(...)', 'A asks.'],
+    [2, 3, 'POST', 'The request goes out.'],
+    [3, 2, '429', 'ETA says "too many requests", perhaps with a Retry-After header: how long to wait.', 1],
+    [2, 0, '*APIError', 'The client does not retry. It returns an APIError of kind rate_limited, carrying RetryAfter. The queue waits that long.', 1],
+  ],
+};
+const KINDS = [[400, 'bad_request', 'The request is wrong. The queue splits a batch to find the guilty document.'],
+  [401, 'auth', 'Credentials refused. A settings problem: the queue puts rows off 15 minutes and never blames the document.'],
+  [403, 'auth', 'Access refused. Same treatment as 401.'], [404, 'not_found', 'ETA has nothing there.'],
+  [408, 'server', 'Timeout. Temporary.'], [413, 'too_large', 'The request is too big.'],
+  [422, 'duplicate', 'This same submission was already received (except on the token request). Temporary: wait and look it up.'],
+  [429, 'rate_limited', 'Slow down. Temporary.'], [500, 'server', 'ETA\'s fault. Temporary.'],
+  [503, 'rate_limited', 'Service unavailable is grouped with rate limiting. Temporary.'], [418, 'other', 'Anything else.']];
+function init() {
+  const svg = $('figure svg'), say = $('.say'), count = $('[data-o=count]'), tabs = $$('[data-sc]');
+  let steps = SC.share, at = 1;
+  const text = (x, y, s, cls = '') => `<text x="${x}" y="${y}" text-anchor="middle" class="${cls}">${s}</text>`;
+  const draw = () => {
+    const H = 44 + steps.length * 40 + 10;
+    svg.setAttribute('viewBox', `0 0 360 ${H}`);
+    let s = X.map((x, i) => `<path class="lane" d="M${x} 34V${H - 6}"/><rect class="head" x="${x - 38}" y="4" width="76" height="26" rx="13"/>${text(x, 21, LANES[i])}`).join('');
+    steps.slice(0, at).forEach(([a, b, label, , back], i) => {
+      const y = 62 + i * 40, now = i === at - 1 ? 'now' : '';
+      if (a === b) {
+        const w = label.length * 7 + 16, x = Math.min(360 - w / 2 - 2, Math.max(w / 2 + 2, X[a]));
+        s += `<g class="${now}"><rect class="box" x="${x - w / 2}" y="${y - 17}" width="${w}" height="24" rx="6"/>${text(x, y - 1, label)}</g>`;
+      } else {
+        const d = X[b] > X[a] ? 1 : -1, end = X[b] - d * 4;
+        s += `<g class="${now}"><path class="msg ${back ? 'back' : ''}" d="M${X[a]} ${y}H${end}M${end - d * 9} ${y - 6}L${end} ${y}L${end - d * 9} ${y + 6}"/>${text((X[a] + X[b]) / 2, y - 7, label)}</g>`;
+      }
+    });
+    svg.innerHTML = s;
+    say.textContent = `${at}. ${steps[at - 1][3]}`;
+    count.textContent = `step ${at} of ${steps.length}`;
+    $('[data-a=prev]').disabled = at === 1;
+    $('[data-a=next]').textContent = at === steps.length ? 'Start again' : 'Next step';
+  };
+  const choose = b => { press(tabs, b); steps = SC[b.dataset.sc]; at = 1; draw(); };
+  tabs.forEach(b => on(b, 'click', () => choose(b)));
+  on($('[data-a=next]'), 'click', () => { at = at === steps.length ? 1 : at + 1; draw(); });
+  on($('[data-a=prev]'), 'click', () => { at = Math.max(1, at - 1); draw(); });
+  choose(tabs[0]);
+
+  const row = $('.kinds .row'), out = $('[data-o=kind]');
+  row.innerHTML = KINDS.map((k, i) => `<button type="button" class="btn ghost small" aria-pressed="false" data-i="${i}">${k[0]}</button>`).join('');
+  const kb = $$('.kinds [data-i]');
+  const kind = b => { press(kb, b); const [s, k, w] = KINDS[b.dataset.i]; out.innerHTML = `${s} is <code>${k}</code>. ${w}`; };
+  kb.forEach(b => on(b, 'click', () => kind(b)));
+  kind(kb[0]);
+
+  const range = $('[data-in=skew]');
+  const skew = () => {
+    const v = Number(range.value), a = Math.abs(v), x = 170 + v / 600 * 120;
+    const t = new Date(Date.UTC(2026, 0, 1, 12, 0, v)).toISOString().slice(11, 19);
+    $('[data-el=eta]').setAttribute('cx', x);
+    $('[data-el=link]').setAttribute('d', `M170 50L${x} 80`);
+    const et = $('[data-el=etat]'); et.textContent = t; et.setAttribute('x', Math.max(120, x));
+    $('[data-o=skewv]').textContent = v === 0 ? 'the same' : `${a} seconds ${v > 0 ? 'ahead' : 'behind'}`;
+    $('[data-o=skew]').textContent = v < 0 ? `A document you stamp 12:00:00 lies ${a} seconds in ETA's future, and ETA refuses future dates. Stamp it a little earlier.`
+      : v > 0 ? `ETA is ahead, so your stamps are safely in its past. A window that ETA says has ended has ended ${a} seconds before your clock shows it.` : 'Clocks agree.';
+  };
+  on(range, 'input', skew);
+  skew();
+}
+})();
+</script>

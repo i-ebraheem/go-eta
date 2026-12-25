@@ -1,0 +1,40 @@
+{
+ "path": "invoice/example_test.go",
+ "title": "The whole journey in one page",
+ "summary": "A complete example of the intended use: make a client, build an invoice, sign it with a certificate file and submit it. Go shows it in the package documentation.",
+ "before": [
+  "**Pre-production** is ETA's test environment, separate from the real one.",
+  "A `.pfx` file (PKCS#12) holds a certificate and its private key, protected by a password."
+ ],
+ "segments": [
+  {
+   "from": 1, "to": 23, "title": "Make a client",
+   "note": "The client is set for pre-production and takes its ID and secret from environment variables, so they are not written in code. The example is compiled with the tests but not run, because it needs real credentials.",
+   "go": "A function named `Example` in a `_test.go` file is documentation. Without an `// Output:` comment, `go test` compiles it and does not run it."
+  },
+  {
+   "from": 24, "to": 40, "title": "Build the invoice",
+   "note": "One address serves both parties here. The issue time is a minute in the past, since ETA refuses future times. One line: 10 kg at 45.50 with 14% VAT. If anything is wrong, the error lists every problem."
+  },
+  {
+   "from": 41, "to": 57, "title": "Sign and submit",
+   "note": "The certificate file is opened, the document signed, and the exact signed bytes submitted. The result's submission UUID and number of rejected documents are printed.",
+   "watch": "A real program should read `RejectedDocuments` in detail, and normally would let the queue do the sending, so a lost answer is handled.",
+   "go": "`defer seal.Close()` closes the signer when the function returns. `log.Fatal` stops the program at once and skips deferred calls."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Which bytes does the example send to ETA?",
+   "options": [
+    "`signed.Body`, exactly as `Sign` returned it",
+    "The `Document` marshalled again after signing",
+    "Only the signature",
+    "The `Input` given to `Build`"
+   ],
+   "answer": 0,
+   "why": "The signed body is what to store and send, byte for byte."
+  }
+ ],
+ "try": "Check that the example still compiles, without contacting anything: `go vet ./invoice`."
+}

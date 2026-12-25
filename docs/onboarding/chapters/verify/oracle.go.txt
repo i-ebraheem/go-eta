@@ -1,0 +1,81 @@
+// Reads one JSON request per line and writes what the Go code answers.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"strconv"
+	"unicode"
+
+	"github.com/i-ebraheem/go-eta"
+)
+
+type req struct {
+	Op     string `json:"op"`
+	A      string `json:"a"`
+	B      string `json:"b"`
+	Places int    `json:"places"`
+}
+
+type res struct {
+	Out string `json:"out"`
+	Err bool   `json:"err"`
+}
+
+func main() {
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 1<<20), 1<<20)
+	out := json.NewEncoder(os.Stdout)
+	for in.Scan() {
+		var r req
+		if err := json.Unmarshal(in.Bytes(), &r); err != nil {
+			panic(err)
+		}
+		var v res
+		switch r.Op {
+		case "serialize":
+			s, err := eta.Serialize([]byte(r.A))
+			v = res{s, err != nil}
+		case "upper":
+			var b []rune
+			for c := rune(0); c < 0x20000; c++ {
+				if u := unicode.ToUpper(c); u != c {
+					b = append(b, c, u)
+				}
+			}
+			v.Out = string(b)
+		default:
+			a, errA := eta.ParseAmount(r.A)
+			b, errB := eta.ParseAmount(r.B)
+			if errA != nil || errB != nil {
+				v = res{strconv.FormatBool(errA != nil) + " " + strconv.FormatBool(errB != nil), true}
+				break
+			}
+			// "chain" applies a second operation to an invalid value.
+			switch r.Op {
+			case "add":
+				v.Out = a.Add(b).String()
+			case "sub":
+				v.Out = a.Sub(b).String()
+			case "mul":
+				v.Out = a.Mul(b).String()
+			case "div":
+				v.Out = a.Div(b).String()
+			case "percent":
+				v.Out = a.Percent(b).String()
+			case "round":
+				v.Out = a.Round(r.Places).String()
+			case "parse":
+				v.Out = a.String()
+			case "cmp":
+				v.Out = strconv.Itoa(a.Cmp(b))
+			case "chain":
+				v.Out = a.Mul(b).Add(a).Neg().Round(2).String()
+			}
+		}
+		if err := out.Encode(v); err != nil {
+			panic(err)
+		}
+	}
+}

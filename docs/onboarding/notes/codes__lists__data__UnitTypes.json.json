@@ -1,0 +1,17 @@
+{
+ "path": "codes/lists/data/UnitTypes.json",
+ "title": "Units of measure",
+ "summary": "A JSON array of 144 objects with `code`, `desc_en` and `desc_ar` (keys in lower case here). An invoice or receipt line names its unit with one of these codes.",
+ "before": [],
+ "segments": [
+  {"from": 1, "to": 281, "title": "First stretch of the list",
+   "note": "Short codes of letters and digits, many of them engineering units such as millivolt or gigaohm, each written as the English name with its symbol in brackets. Most have an empty `desc_ar`: only 12 of the 144 carry an Arabic name."},
+  {"from": 282, "to": 576, "title": "Kilograms, kegs and a ton",
+   "note": "This stretch holds the traps. `KGM` is the kilogram and `KG` is a **keg**. `ST` appears first as a short ton (a unit of weight) and again as a sheet.",
+   "watch": "A lookup by `ST` returns only the first one, the ton."},
+  {"from": 577, "to": 722, "title": "The end of the list",
+   "note": "More units, up to `Z3`, a cask. Three names in the file end with a stray space; they are kept as downloaded."}
+ ],
+ "quiz": [],
+ "try": "Find the traps: `grep -n -A2 -E '\"(KG|KGM|ST)\"' codes/lists/data/UnitTypes.json`"
+}

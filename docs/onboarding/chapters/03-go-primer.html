@@ -1,0 +1,325 @@
+<!-- {"id":"go-primer","title":"Just enough Go","minutes":25,"line":"tools"} -->
+<section class="chapter" id="ch-go-primer" data-line="tools">
+<h1>Just enough Go</h1>
+<p class="lede">You do not need to write Go yet. You need to read it. Sixteen ideas cover almost everything in this repository, and every example below is copied from it.</p>
+<nav class="toc" aria-label="Ideas in this chapter"></nav>
+
+<h2 data-t="package">1. Package and import</h2>
+<p>A <b><button type="button" class="term" data-term="package">package</button></b> is a folder of files that belong together. <code>import</code> brings in other packages. A name that starts with a capital letter is <b>exported</b>: other packages can use it. A lower-case name is private to its package. That is the whole visibility system.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/runner.go?L=1">queue/runner.go, lines 1 to 12</a></figcaption><pre class="code" data-src="queue/runner.go" data-from="1" data-to="12" tabindex="0"><code>package queue
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/i-ebraheem/go-eta"
+)</code></pre></figure>
+<p>The last import is this repository's own root package. Its import path is the module name from <a class="src" href="#/read/go.mod?L=1">go.mod:1</a>, and code refers to it as <code>eta</code>, the name on its own <code>package</code> line.</p>
+
+<h2 data-t="struct">2. Struct</h2>
+<p>A <b>struct</b> is a record: named fields with types. The text in backquotes is a <b>tag</b>: it tells the JSON encoder which property name to write.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/errors.go?L=13">errors.go, lines 13 to 19</a></figcaption><pre class="code" data-src="errors.go" data-from="13" data-to="19" tabindex="0"><code>type FieldError struct {
+	Field   string `json:"field,omitempty"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// MessageAr is ETA's Arabic text, when it sent one.
+	MessageAr string `json:"message_ar,omitempty"`
+}</code></pre></figure>
+
+<h2 data-t="method">3. Method</h2>
+<p>A <b>method</b> is a function attached to a type. The part in brackets before the name, here <code>(e FieldError)</code>, is the <b>receiver</b>: the value the method works on, like <code>this</code> or <code>self</code> elsewhere.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/errors.go?L=22">errors.go, lines 22 to 27</a></figcaption><pre class="code" data-src="errors.go" data-from="22" data-to="27" tabindex="0"><code>func (e FieldError) Error() string {
+	if e.Field == "" {
+		return e.Message
+	}
+	return e.Field + ": " + e.Message
+}</code></pre></figure>
+
+<h2 data-t="errors">4. Several results, and errors</h2>
+<p>A function may return more than one value. Go has no exceptions for ordinary failure: the last result is usually an <code>error</code>, and <code>nil</code> (nothing) means all went well. You will see <code>if err != nil</code> everywhere.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/amount.go?L=118">amount.go, lines 118 to 123</a></figcaption><pre class="code" data-src="amount.go" data-from="118" data-to="123" tabindex="0"><code>func AmountFromFloat(f float64) (Amount, error) {
+	if math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) &gt; 1e15 {
+		return Amount{}, fmt.Errorf("%w: %v", ErrAmount, f)
+	}
+	return ParseAmount(strconv.FormatFloat(f, 'f', -1, 64))
+}</code></pre></figure>
+<p><code>%w</code> <b>wraps</b> an error: the new message contains the old one, and the old one can still be found inside.</p>
+
+<h2 data-t="errorsis">5. errors.Is and errors.As</h2>
+<p>To ask "is this, somewhere inside, that particular error?" use <code>errors.Is</code>. To fetch an error of a particular <em>type</em> out of the wrapping, use <code>errors.As</code>.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/runner.go?L=127">queue/runner.go, lines 127 to 133</a></figcaption><pre class="code" data-src="queue/runner.go" data-from="127" data-to="133" tabindex="0"><code>func (r *Runner) classify(err error) failure {
+	retry, auth := positive(r.RetryDelay, time.Minute), positive(r.AuthDelay, 15*time.Minute)
+	var ae *eta.APIError
+	if !errors.As(err, &amp;ae) {
+		return failure{code: CodeUnavailable}
+	}
+	f := failure{kind: ae.Kind()}</code></pre></figure>
+<p>If the error is not an <code>APIError</code>, ETA never answered, so the runner treats it as "unavailable".</p>
+
+<h2 data-t="interface">6. Interface</h2>
+<p>An <b><button type="button" class="term" data-term="interface">interface</button></b> is a list of methods. Any type that has them <em>satisfies</em> it, without saying so. The queue does not care whether it sends invoices, receipts or test data:</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/queue.go?L=205">queue/queue.go, lines 205 to 211</a></figcaption><pre class="code" data-src="queue/queue.go" data-from="205" data-to="211" tabindex="0"><code>type Transport interface {
+	// Submit sends the stored bodies in one request. Items it does not mention
+	// in the results are retried later.
+	Submit(ctx context.Context, items []Item) ([]Result, error)
+	// Status asks about an accepted document.
+	Status(ctx context.Context, item Item) (State, error)
+}</code></pre></figure>
+<p>You will often see a line that makes the compiler prove a type fits:</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/invoice/transport.go?L=29">invoice/transport.go, lines 29 to 33</a></figcaption><pre class="code" data-src="invoice/transport.go" data-from="29" data-to="33" tabindex="0"><code>var (
+	_ queue.Transport = Transport{}
+	_ queue.Lookuper  = Transport{}
+	_ queue.Limiter   = Transport{}
+)</code></pre></figure>
+<p>The <code>_</code> means "throw the value away". The line exists only so that the build fails if <code>Transport</code> stops matching.</p>
+
+<h2 data-t="pointer">7. Pointer</h2>
+<p>A <b><button type="button" class="term" data-term="pointer">pointer</button></b> holds the address of a value. <code>*T</code> is "pointer to T", <code>&amp;x</code> takes the address of x. A method with a pointer receiver can change the original; with a value receiver it works on a copy.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/invoice/build.go?L=121">invoice/build.go, lines 121 to 125</a></figcaption><pre class="code" data-src="invoice/build.go" data-from="121" data-to="125" tabindex="0"><code>type checker struct{ errs eta.FieldErrors }
+
+func (c *checker) add(field, code, msg string) {
+	c.errs = append(c.errs, eta.FieldError{Field: field, Code: code, Message: msg})
+}</code></pre></figure>
+<figure class="diagram">
+<div class="row" role="group" aria-label="Receiver kind">
+  <button type="button" class="btn ghost small" data-p="ptr">call add with a pointer receiver</button>
+  <button type="button" class="btn ghost small" data-p="val">pretend it were a value receiver</button>
+</div>
+<svg viewBox="0 0 340 120" role="img" aria-label="A caller's checker and the method's view of it">
+  <rect x="10" y="30" width="130" height="50" rx="8" fill="var(--surface-2)" stroke="var(--rule)" stroke-width="2"/>
+  <text x="75" y="20" text-anchor="middle" class="dim">caller's c</text>
+  <text x="75" y="60" text-anchor="middle" class="mono" data-v="orig">errs: []</text>
+  <g data-v="copy"><rect x="200" y="30" width="130" height="50" rx="8" fill="var(--surface-2)" stroke="var(--line)" stroke-width="2"/>
+  <text x="265" y="60" text-anchor="middle" class="mono" data-v="other"></text></g>
+  <text x="265" y="20" text-anchor="middle" class="dim" data-v="label">method's c</text>
+  <path data-v="arrow" d="M200 55H148m0 0l12-8m-12 8l12 8" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round"/>
+</svg>
+<p class="note" data-v="say" aria-live="polite">Choose a button.</p>
+</figure>
+
+<h2 data-t="slice">8. Slice and map</h2>
+<p>A <b>slice</b> (<code>[]T</code>) is a growable list; <code>append</code> adds to it. A <b>map</b> (<code>map[K]V</code>) is a lookup table. Reading a key that is not there gives the zero value, not an error.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/invoice/transport.go?L=55">invoice/transport.go, lines 55 to 61</a></figcaption><pre class="code" data-src="invoice/transport.go" data-from="55" data-to="61" tabindex="0"><code>func (t Transport) Submit(ctx context.Context, items []queue.Item) ([]queue.Result, error) {
+	var results []queue.Result
+	var docs [][]byte
+	ids := map[string]string{} // internal ID -&gt; item ID
+	refuse := func(id, code, msg string) {
+		results = append(results, queue.Result{ID: id, Errors: []eta.FieldError{{Field: "internalID", Code: code, Message: msg}}})
+	}</code></pre></figure>
+<p><code>[][]byte</code> is a list of byte lists: one raw document each. <code>ids</code> remembers which row each internal ID came from, and the last three lines are a small function stored in a variable.</p>
+
+<h2 data-t="defer">9. defer</h2>
+<p><code>defer</code> schedules a call for when the surrounding function returns, however it returns. Several run in reverse order: last in, first out. It keeps "lock" and "unlock" next to each other.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/client.go?L=267">client.go, lines 267 to 271</a></figcaption><pre class="code" data-src="client.go" data-from="267" data-to="271" tabindex="0"><code>func (c *Client) ClockSkew() (skew time.Duration, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.skew, c.skewKnown
+}</code></pre></figure>
+<figure class="diagram">
+<div class="row"><button type="button" class="btn small" data-d="step">Run next line</button><button type="button" class="btn ghost small" data-d="reset">Start again</button></div>
+<div class="defer"><ol class="code-lines"><li>s.mu.Lock()</li><li>defer s.mu.Unlock()</li><li>defer log("second defer")</li><li>work()</li><li>return</li></ol><div><b class="note">Waiting to run at return</b><ul class="stack" aria-label="Deferred calls"></ul></div></div>
+<p class="note" data-d="say" aria-live="polite"></p>
+</figure>
+
+<h2 data-t="goroutine">10. Goroutine</h2>
+<p>A <b><button type="button" class="term" data-term="goroutine">goroutine</button></b> is a function running at the same time as others, very cheap to start (with the word <code>go</code>). go-eta starts none of its own: its README says it runs no background work. But <em>your</em> application calls it from many goroutines at once, so shared things must be protected.</p>
+
+<h2 data-t="mutex">11. Mutex</h2>
+<p>A <b><button type="button" class="term" data-term="mutex">mutex</button></b> is a lock with one key. Whoever holds it may touch the shared data; others wait. <code>TryLock</code> does not wait: it says no. The runner uses that to refuse a second pass while one runs.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/runner.go?L=391">queue/runner.go, lines 391 to 393</a></figcaption><pre class="code" data-src="queue/runner.go" data-from="391" data-to="393" tabindex="0"><code>	if !r.mu.TryLock() {
+		return nil, ErrBusy
+	}</code></pre></figure>
+
+<h2 data-t="channel">12. Channel and select</h2>
+<p>A <b><button type="button" class="term" data-term="channel">channel</button></b> passes values between goroutines. Closing one wakes <em>everyone</em> waiting on it, which makes it a good "done" signal. <code>select</code> waits for whichever of several channels is ready first.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/client.go?L=317">client.go, lines 317 to 323</a></figcaption><pre class="code" data-src="client.go" data-from="317" data-to="323" tabindex="0"><code>		if f := c.flight; f != nil {
+			c.mu.Unlock()
+			select {
+			case &lt;-ctx.Done():
+				return "", ctx.Err()
+			case &lt;-f.done:
+			}</code></pre></figure>
+<figure class="diagram">
+<div class="row"><button type="button" class="btn small" data-c="close">close(f.done)</button><button type="button" class="btn ghost small" data-c="reset">Reset</button></div>
+<svg viewBox="0 0 340 128" role="img" aria-label="Three goroutines waiting on one channel">
+  <path d="M250 20V108" stroke="var(--line)" stroke-width="10" stroke-linecap="round" data-c="bar"/>
+  <text x="264" y="68" class="mono">f.done</text>
+  <g data-c="w"><circle cx="30" cy="22" r="10"/><circle cx="30" cy="64" r="10"/><circle cx="30" cy="106" r="10"/></g>
+  <text x="50" y="27">caller 1</text><text x="50" y="69">caller 2</text><text x="50" y="111">caller 3</text>
+</svg>
+<p class="note" data-c="say" aria-live="polite">All three are blocked at &lt;-f.done.</p>
+</figure>
+
+<h2 data-t="context">13. Context</h2>
+<p>A <b><button type="button" class="term" data-term="context">context</button></b> (<code>ctx</code>) carries a cancel signal and a deadline down a chain of calls. When the user gives up or a timeout passes, <code>ctx.Done()</code> closes and <code>ctx.Err()</code> says why. It is by convention the first parameter.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/client.go?L=544">client.go, lines 544 to 557</a></figcaption><pre class="code" data-src="client.go" data-from="544" data-to="557" tabindex="0"><code>	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case &lt;-t.C:
+		return nil
+	case &lt;-ctx.Done():
+		c.mu.Lock()
+		if slot.Equal(start) {
+			*slot = prev // give the slot back when nobody queued behind it
+		}
+		c.mu.Unlock()
+		return ctx.Err()
+	}
+}</code></pre></figure>
+<p>This is the pacing code: wait for the timer, or stop early if the caller cancels and give the reserved slot back.</p>
+
+<h2 data-t="generics">14. Generics</h2>
+<p>A function or type can take a <b>type parameter</b> in square brackets. Here <code>T</code> may be <code>int</code> or <code>time.Duration</code>, and one function serves both.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/runner.go?L=67">queue/runner.go, lines 67 to 72</a></figcaption><pre class="code" data-src="queue/runner.go" data-from="67" data-to="72" tabindex="0"><code>func orDefault[T int | time.Duration](v, def T) T {
+	if v == 0 {
+		return def
+	}
+	return max(v, 0)
+}</code></pre></figure>
+
+<h2 data-t="tags">15. Build tags and embed</h2>
+<p>A <code>//go:build</code> line at the top of a file says when the compiler includes it. <code>//go:embed</code> copies files into the program while building, so there is nothing to install next to it.</p>
+<div class="grid2">
+<figure class="snip"><figcaption><a class="src" href="#/read/cmd/eta-init/templates/eta_off.go.tmpl?L=1">cmd/eta-init/templates/eta_off.go.tmpl, lines 1 to 5</a></figcaption><pre class="code" data-src="cmd/eta-init/templates/eta_off.go.tmpl" data-from="1" data-to="5" tabindex="0"><code>//go:build noeta
+
+// This build leaves ETA support out: do not import go-eta here.
+
+package {{.Package}}</code></pre></figure>
+<figure class="snip"><figcaption><a class="src" href="#/read/codes/lists/lists.go?L=26">codes/lists/lists.go, lines 26 to 27</a></figcaption><pre class="code" data-src="codes/lists/lists.go" data-from="26" data-to="27" tabindex="0"><code>//go:embed data/*.json
+var files embed.FS</code></pre></figure>
+</div>
+<p>The first file exists only when you build with <code>-tags noeta</code>. See <a href="#/learn/optional">ETA is optional</a>.</p>
+
+<h2 data-t="tests">16. Tests</h2>
+<p>Files ending in <code>_test.go</code> are compiled only by <code>go test</code>. A test is a function named <code>TestSomething</code> that takes <code>*testing.T</code> and calls <code>t.Error</code> or <code>t.Fatal</code> when something is wrong.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/queue/hold_test.go?L=14">queue/hold_test.go, lines 14 to 18</a></figcaption><pre class="code" data-src="queue/hold_test.go" data-from="14" data-to="18" tabindex="0"><code>func TestHold(t *testing.T) {
+	broken := errors.New("the signer cannot sign")
+	if queue.Hold(nil) != nil || !errors.Is(queue.Hold(broken), broken) || queue.Hold(broken).Error() != broken.Error() {
+		t.Fatal("Hold")
+	}</code></pre></figure>
+<div class="callout go"><p>Try it now, from the repository's root: <code>go test -run TestHold -v ./queue</code>. You should see <code>PASS</code>.</p></div>
+</section>
+<style>
+#ch-go-primer a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-go-primer figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-go-primer figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-go-primer figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-go-primer .diagram svg{width:100%;overflow:visible}
+#ch-go-primer .diagram svg text{fill:var(--ink)}
+#ch-go-primer .diagram svg .dim{fill:var(--ink-2)}
+#ch-go-primer .diagram svg .mono{font-family:var(--font-mono)}
+#ch-go-primer .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-go-primer .row.tight{margin:0}
+#ch-go-primer .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-go-primer .note{font-size:.9rem;color:var(--ink-2)}
+#ch-go-primer .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-go-primer details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-go-primer summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-go-primer details[open]>summary{margin-bottom:10px}
+
+#ch-go-primer h2{margin-top:2em}
+#ch-go-primer .toc{display:flex;flex-wrap:wrap;gap:6px}
+#ch-go-primer .toc button{font:700 .78rem var(--font-mono);border:2px solid var(--rule);background:var(--surface);border-radius:999px;padding:5px 12px;min-height:32px;cursor:pointer}
+#ch-go-primer .toc button:hover{border-color:var(--line)}
+#ch-go-primer h2[tabindex]{scroll-margin-top:90px}
+#ch-go-primer .diagram svg text{font-size:13px}
+#ch-go-primer .diagram svg{max-width:460px}
+#ch-go-primer .defer{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+#ch-go-primer .code-lines{font:13.5px/2 var(--font-mono);margin:0;padding-left:2em}
+#ch-go-primer .code-lines li.now{background:var(--line-soft);outline:2px solid var(--line);border-radius:4px}
+#ch-go-primer .stack{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column-reverse;justify-content:flex-start;gap:4px;min-height:80px}
+#ch-go-primer .stack li{font:13px var(--font-mono);border:2px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--surface-2)}
+#ch-go-primer [data-c=w] circle{fill:var(--surface);stroke:var(--line);stroke-width:5;transition:transform .5s}
+#ch-go-primer [data-c=w].go circle{fill:var(--line);transform:translateX(190px)}
+</style>
+<script>
+(()=>{
+const ID = 'go-primer';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+function init() {
+  const nav = $('.toc');
+  nav.innerHTML = '';
+  $$('h2[data-t]').forEach(h => {
+    h.tabIndex = -1;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = h.textContent;
+    on(b, 'click', () => { h.scrollIntoView(); h.focus({ preventScroll: true }); });
+    nav.append(b);
+  });
+
+  const v = n => $(`[data-v=${n}]`);
+  const pointer = isPtr => {
+    v('orig').textContent = isPtr ? 'errs: [1]' : 'errs: []';
+    v('other').textContent = isPtr ? '*checker' : 'errs: [1]';
+    v('label').textContent = isPtr ? "method's c" : "method's copy";
+    v('arrow').style.display = isPtr ? '' : 'none';
+    v('say').textContent = isPtr
+      ? 'The method received the address, so the problem it appended is in the caller\'s list.'
+      : 'The method changed its own copy. The caller never learns of the problem.';
+  };
+  v('orig').textContent = 'errs: []';
+  v('other').textContent = '';
+  $$('[data-p]').forEach(b => on(b, 'click', () => pointer(b.dataset.p === 'ptr')));
+
+  const STEPS = [
+    [['s.mu.Lock()'], 'The lock is taken now.'],
+    [['defer s.mu.Unlock()'], 'Unlock is only written down for later.'],
+    [['defer log("second defer")'], 'A second call goes on top of the pile.'],
+    [['work()'], 'The work runs while the lock is held.'],
+    [['return'], 'Returning starts the pile, newest first.'],
+  ];
+  let step = 0;
+  const lines = $$('.code-lines li'), stack = $('.stack'), say = $('[data-d=say]'), next = $('[data-d=step]');
+  const reset = () => { step = 0; stack.innerHTML = ''; lines.forEach(l => l.classList.remove('now')); say.textContent = 'Press "Run next line".'; next.disabled = false; };
+  on(next, 'click', () => {
+    if (step < STEPS.length) {
+      lines.forEach((l, i) => l.classList.toggle('now', i === step));
+      say.textContent = STEPS[step][1];
+      if (step === 1 || step === 2) { const li = document.createElement('li'); li.textContent = lines[step].textContent.slice(6); stack.append(li); }
+    } else {
+      lines.forEach(l => l.classList.remove('now'));
+      const top = stack.lastElementChild;
+      say.textContent = `Running ${top.textContent}.`;
+      top.remove();
+      if (!stack.children.length) { next.disabled = true; say.textContent += ' The function has now returned.'; }
+    }
+    step++;
+  });
+  on($('[data-d=reset]'), 'click', reset);
+  reset();
+
+  const w = $('g[data-c=w]'), bar = $('[data-c=bar]'), csay = $('[data-c=say]');
+  const chan = closed => {
+    w.classList.toggle('go', closed);
+    bar.style.opacity = closed ? .3 : 1;
+    csay.textContent = closed ? 'Closed once, and every waiting caller continues with the same token and error.' : 'All three are blocked at <-f.done.';
+  };
+  on($('[data-c=close]'), 'click', () => chan(true));
+  on($('[data-c=reset]'), 'click', () => chan(false));
+}
+})();
+</script>

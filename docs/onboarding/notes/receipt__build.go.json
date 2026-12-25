@@ -1,0 +1,479 @@
+{
+ "path": "receipt/build.go",
+ "title": "From your sale to a finished receipt",
+ "summary": "`Build` takes what your application knows about a sale and returns a checked, totalled receipt with its uuid and the exact bytes to send. It collects every problem it finds in one pass. Sending happens elsewhere (`api.go`, `transport.go`).",
+ "before": [
+  "`eta.Amount` is an exact decimal number with 5 places; an overflow makes it **invalid**, and it stays invalid.",
+  "A **uuid** here is the receipt's 64 character fingerprint, computed from its content (see `uuid.go`).",
+  "`T1` is value added tax (VAT), and the tax arithmetic of a line lives in `internal/taxcalc`."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 13,
+   "title": "Imports",
+   "note": "Text and list helpers from Go, the root `eta` package, and the shared tax calculator.",
+   "go": "`import` lists the packages this file uses. `internal/taxcalc` can only be imported from inside this module."
+  },
+  {
+   "from": 14,
+   "to": 25,
+   "title": "Error codes",
+   "note": "Fixed names for each kind of problem, so your application can react or translate.",
+   "go": "`const` declares values that never change. Reusing `taxcalc.CodeInvalid` keeps the same text in both places."
+  },
+  {
+   "from": 26,
+   "to": 30,
+   "title": "The buyer code",
+   "note": "`buyer_required` is the one a cashier will meet: the sale is large and needs the buyer's ID and name."
+  },
+  {
+   "from": 31,
+   "to": 38,
+   "title": "Payment methods",
+   "note": "`C` is cash and `CC` cash with a contractor, the two defaults. Line 37 lists every accepted code in one string separated by spaces."
+  },
+  {
+   "from": 39,
+   "to": 50,
+   "title": "Input: identity and links",
+   "note": "What you tell `Build`: kind, number, time, and which other receipts this one points to. `PreviousUUID` is the receipt your till issued before this one.",
+   "go": "A `struct` groups named fields. Fields you leave unset hold their zero value."
+  },
+  {
+   "from": 51,
+   "to": 58,
+   "title": "Input: returns and currency",
+   "note": "A return without reference needs a reason (`I` or `B`) and the date of the original sale. For a foreign currency you give the exchange rate in EGP per unit."
+  },
+  {
+   "from": 59,
+   "to": 68,
+   "title": "Input: the parties and lines",
+   "note": "Seller, buyer, the lines, discounts on the whole receipt, how it was paid, and an optional contractor who pays part.",
+   "go": "`[]Line` is a **slice**, a growable list. `*ContractorShare` is a pointer, where `nil` means there is none."
+  },
+  {
+   "from": 69,
+   "to": 76,
+   "title": "Input: the buyer threshold",
+   "note": "Change the amount from which a person must be identified, or switch the check off. Zero means the default of 25,000 EGP."
+  },
+  {
+   "from": 77,
+   "to": 84,
+   "title": "Input: extras and quirks",
+   "note": "Sales order, delivery mode, weights (zero leaves them out), and the `Quirks` switches."
+  },
+  {
+   "from": 85,
+   "to": 97,
+   "title": "The contractor's share",
+   "note": "You give only the contractor's amount. The buyer's amount is computed as total minus that, so the two always add up.",
+   "watch": "`Rate` and `BeneficiaryRate` are passed through only. ETA's documents do not say whether they are percentages or fractions, so nothing is calculated from them."
+  },
+  {
+   "from": 98,
+   "to": 109,
+   "title": "A line: the item and price",
+   "note": "Item codes, unit, quantity and unit price. With `TaxInclusive`, your shelf price already contains VAT and the library works backwards to the price before tax.",
+   "watch": "`ItemType` is `GS1` (an international barcode code) or `EGS` (an Egyptian item code you register)."
+  },
+  {
+   "from": 110,
+   "to": 121,
+   "title": "A line: discounts and taxes",
+   "note": "Two kinds of discount, each with one extra. `NoTax` is for sellers not registered for VAT. An exempt item is different: it carries a `T1` at rate zero."
+  },
+  {
+   "from": 122,
+   "to": 131,
+   "title": "A tax on a line",
+   "note": "`T1`, `T2` and `T4` are computed from `Rate`. The others take the amount you give in `Fixed`, because ETA states no formula for them."
+  },
+  {
+   "from": 132,
+   "to": 141,
+   "title": "What Build returns",
+   "note": "The document, its uuid, the bytes to submit and the total. Store `Body` and send those exact bytes later.",
+   "lines": {
+    "140": "The number 100 as an `Amount`, used in percentage rules."
+   }
+  },
+  {
+   "from": 142,
+   "to": 150,
+   "title": "Collecting problems",
+   "note": "A `builder` carries the list of errors through every step. `add` appends one. This is why you get all the problems at once, not one per attempt.",
+   "go": "`func (b *builder) add` is a **method** on a pointer: it changes the builder it is called on. `append` returns the grown list, which is stored back."
+  },
+  {
+   "from": 151,
+   "to": 164,
+   "title": "Cleaning text",
+   "note": "Replaces bytes that are not valid **UTF-8** (the standard way to store text as bytes) with a space. Unless `KeepSpecialCharacters` is on, it also turns control characters, quotes, backslashes and two unusual line breaks into spaces.",
+   "why": "Those characters have to be escaped in JSON. If ETA escaped them differently it would compute a different uuid from yours.",
+   "go": "A **rune** is one character. `strings.Map` runs the function on every rune and builds a new string from the results. `0x20` is a number in hexadecimal, here the space character.",
+   "lines": {
+    "156": "`0x2028` and `0x2029` are the Unicode line and paragraph separators."
+   }
+  },
+  {
+   "from": 165,
+   "to": 176,
+   "title": "A mandatory text field",
+   "note": "Clean it, then report it if blank or longer than the limit.",
+   "go": "`len([]rune(s))` counts characters. Plain `len(s)` counts bytes, and an Arabic letter takes two, which would cut the allowed length in half.",
+   "lines": {
+    "169": "Only spaces counts as blank."
+   }
+  },
+  {
+   "from": 177,
+   "to": 188,
+   "title": "A number that may not be negative",
+   "note": "Reports overflow or a negative value, and returns `true` only when the number is usable, so the caller can safely compare it further.",
+   "go": "`default:` runs when no `case` matched."
+  },
+  {
+   "from": 189,
+   "to": 198,
+   "title": "Checking a uuid reference",
+   "note": "A link to another receipt must be empty or 64 letters and digits. It does not check that they are true hex digits, or that such a receipt exists.",
+   "go": "`ok = ok && (...)` stays false once any character fails. `for _, r := range s` walks the characters of a string."
+  },
+  {
+   "from": 199,
+   "to": 202,
+   "title": "Exactly n digits",
+   "note": "True when the string has the wanted length and nothing remains after trimming digits from both ends. Used for the RIN and the national ID.",
+   "go": "`strings.Trim(s, \"0123456789\")` removes those characters from the start and end; a string of only digits becomes empty."
+  },
+  {
+   "from": 203,
+   "to": 216,
+   "title": "One discount",
+   "note": "Needs a description of up to 50 characters. A rate of 0 to 100 computes the amount from its base and **overrides** any amount you gave. Without a rate, your amount is used.\n\nExample: 10% on a base of 200 gives 20.",
+   "lines": {
+    "211": "`base.Percent(rate)` rounds once to 5 decimals."
+   }
+  },
+  {
+   "from": 217,
+   "to": 230,
+   "title": "A list of discounts plus one extra",
+   "note": "Every discount in the list is computed on the **same** base. The extra one is computed on what is left after the list.\n\nExample: base 200, list has 10% (20), extra is 10% of 180 = 18. Total 38, not 40.",
+   "go": "Three named return values are filled as the function runs. `&d` takes the address of `d` so it can be stored as a pointer. `%s[%d]` builds a field name such as `lines[0].discounts[1]`."
+  },
+  {
+   "from": 231,
+   "to": 235,
+   "title": "Running totals",
+   "note": "Accumulates sales, both discount kinds, net, line totals, and each tax type across all lines.",
+   "go": "`map[string]eta.Amount` maps a tax code to its sum."
+  },
+  {
+   "from": 236,
+   "to": 245,
+   "title": "A line: copy the basics",
+   "note": "Starts the output item, cleaning and length checking the text fields. `key` such as `lines[2]` prefixes every error from this line."
+  },
+  {
+   "from": 246,
+   "to": 253,
+   "title": "Item type, quantity, price",
+   "note": "The type must be `GS1` or `EGS`, the quantity above zero, and the price not negative."
+  },
+  {
+   "from": 254,
+   "to": 259,
+   "title": "Tax or NoTax",
+   "note": "A line needs taxes unless you say `NoTax`, and may not have both.",
+   "why": "Without this, forgetting the taxes would quietly produce a receipt with no VAT."
+  },
+  {
+   "from": 260,
+   "to": 271,
+   "title": "Tax inclusive prices",
+   "note": "If the shelf price includes VAT, the price sent is price x 100 / (100 + rate). Only possible with exactly one `T1` tax, since other taxes would make working backwards a different calculation.\n\n11.40 at 14% gives 10. A shelf price of 10 gives 8.77193. Then quantity x price is the total sale.",
+   "lines": {
+    "264": "Multiply first, then divide, so there is one rounding.",
+    "270": "Quantity times the price before tax."
+   }
+  },
+  {
+   "from": 272,
+   "to": 281,
+   "title": "Commercial then item discounts",
+   "note": "Net sale = total sale less commercial discounts, and it may not go below zero. Item discounts are then computed on the net sale.",
+   "go": "A function returning three values can assign to three places at once, including fields of a struct.",
+   "lines": {
+    "275": "Example: 200 - (20 + 18) = 162.",
+    "279": "Example: a fixed 2, then 10% of 162 - 2 = 16, so 18."
+   }
+  },
+  {
+   "from": 282,
+   "to": 287,
+   "title": "Value difference",
+   "note": "An adjustment to the taxable base. It is written only when not zero.",
+   "go": "`v := ...; &v` copies the value and points at the copy."
+  },
+  {
+   "from": 288,
+   "to": 297,
+   "title": "Hand over to the tax calculator",
+   "note": "Builds the calculator's input and asks for the amounts and the line total. Each tax subtype is cleaned like other text first, and one that is only spaces afterwards counts as missing. Receipts leave `T2IncludesT3` off. The calculator's problems go into the same error list.",
+   "go": "`b.add` without parentheses is a **method value**: the method already bound to `b`, passed as a function.\n\nContinuing the example: price 100, quantity 2, the discounts above, value difference 8, `T1` 14%, `T3` 5, `T4` 1%. `T1` = 14% of (162 + 8 + 5) = 24.5. `T4` = 1% of (162 - 18) = 1.44. Line total = 162 + 24.5 + 5 - 1.44 - 18 = 172.06.",
+   "lines": {
+    "290": "Quotes, backslashes and control characters become spaces.",
+    "292": "Emptied, so the calculator reports it as required."
+   }
+  },
+  {
+   "from": 298,
+   "to": 305,
+   "title": "Record each tax",
+   "note": "Each amount is added to the tax totals and written on the item. With the `OmitExemptTaxItem` quirk, a zero `T1` is left off the line.",
+   "lines": {
+    "300": "A missing map key reads as zero, so adding just works.",
+    "304": "The subtype written on the item is the cleaned one."
+   }
+  },
+  {
+   "from": 306,
+   "to": 314,
+   "title": "Overflow check and totals",
+   "note": "If any amount of the line became invalid, report it. Then add this line into the receipt totals."
+  },
+  {
+   "from": 315,
+   "to": 323,
+   "title": "Seller checks",
+   "note": "The RIN must be 9 digits. Names and codes are cleaned and length checked.",
+   "go": "`s Seller` is passed by value, so changing it here changes a copy. The cleaned copy is returned at the end."
+  },
+  {
+   "from": 324,
+   "to": 332,
+   "title": "Address checks",
+   "note": "Country is upper-cased and must be two letters from A to Z. The other main parts are required.",
+   "watch": "Only the form of the country code is checked: it is not compared with a country list.",
+   "go": "`a := &s.BranchAddress` points at the address inside `s`, so writing to `a` updates `s`.",
+   "lines": {
+    "326": "`strings.Trim` removes every A to Z from both ends; anything left over is some other character."
+   }
+  },
+  {
+   "from": 333,
+   "to": 338,
+   "title": "Optional address parts",
+   "note": "Optional text is only cleaned, never required.",
+   "go": "`[]*string{&a.PostalCode, ...}` is a list of pointers to the fields, so one loop can rewrite all five. `*p` is the field itself."
+  },
+  {
+   "from": 339,
+   "to": 344,
+   "title": "Shares: is there a contractor?",
+   "note": "No contractor, no split: both results are `nil` and neither appears in the JSON."
+  },
+  {
+   "from": 345,
+   "to": 355,
+   "title": "The contractor's name",
+   "note": "Up to 100 characters on a sale and 200 otherwise. A name of only spaces becomes empty, so it is left out."
+  },
+  {
+   "from": 356,
+   "to": 358,
+   "title": "The contractor's amount",
+   "note": "Must be zero or more and not above the total."
+  },
+  {
+   "from": 359,
+   "to": 370,
+   "title": "Rates and the split",
+   "note": "Both optional rates must be 0 to 100. The beneficiary pays total minus contractor. Total 34.2 with 11.11111 from the insurer leaves 23.08889.",
+   "go": "`[]struct{...}{ ... }` is a small table written in place, with a loop over it so the same check is not written twice."
+  },
+  {
+   "from": 371,
+   "to": 378,
+   "title": "Buyer: defaults and cleaning",
+   "note": "An empty type means `P`, a person. Text is cleaned, and `named` records whether there is a real name."
+  },
+  {
+   "from": 379,
+   "to": 391,
+   "title": "Business buyer",
+   "note": "Needs a 9 digit registration number that is not the seller's own, and a name, whatever the amount."
+  },
+  {
+   "from": 392,
+   "to": 403,
+   "title": "Person buyer",
+   "note": "A national ID, if given, has 14 digits. From the threshold up (in EGP) both ID and name are required. A threshold of zero switches the check off.\n\nSo 24,999.99999 passes anonymously and 25,000 does not.",
+   "lines": {
+    "396": "`Cmp(threshold) >= 0` means equal or above."
+   }
+  },
+  {
+   "from": 404,
+   "to": 410,
+   "title": "Foreigner or unknown",
+   "note": "`F` has no rules here. Any other letter is refused.",
+   "go": "A Go `case` does not fall through to the next one, so the empty `case \"F\":` just does nothing."
+  },
+  {
+   "from": 411,
+   "to": 418,
+   "title": "Header: copy fields",
+   "note": "Starts the header from the input. It also returns the receipt type, which belongs in a different part of the document.",
+   "go": "`const layout` is a date format written as an example moment; `Z` here marks universal time (UTC)."
+  },
+  {
+   "from": 419,
+   "to": 429,
+   "title": "Header: times and links",
+   "note": "The issue time is required and written in **UTC** (universal time, not Cairo time), to the second. The three uuid references are shape checked."
+  },
+  {
+   "from": 430,
+   "to": 441,
+   "title": "Sale and return",
+   "note": "A sale is type `s` and may not refer to another receipt. A return is `r` and must name the sale."
+  },
+  {
+   "from": 442,
+   "to": 452,
+   "title": "Return without reference",
+   "note": "Type `RWR`; it needs a reason and the original sale's time. An unknown kind is refused."
+  },
+  {
+   "from": 453,
+   "to": 465,
+   "title": "Return-only fields and type quirks",
+   "note": "A sale may not carry return fields, and the reason must be `I` or `B`. The quirks can capitalise the type or replace the return code.",
+   "go": "`if r := x; r != \"\" && ...` declares a short name used only in this `if`."
+  },
+  {
+   "from": 466,
+   "to": 469,
+   "title": "Currency default",
+   "note": "The code is trimmed and upper-cased, and empty means EGP."
+  },
+  {
+   "from": 470,
+   "to": 480,
+   "title": "Currency and rate",
+   "note": "A foreign currency needs a positive exchange rate; an EGP receipt must not have one.",
+   "lines": {
+    "471": "Only the length is checked, not whether the code exists.",
+    "478": "Reached only when the currency is EGP."
+   }
+  },
+  {
+   "from": 481,
+   "to": 490,
+   "title": "Weights",
+   "note": "A weight of zero, or an invalid one, is left out.",
+   "go": "`weight` is a function declared inside `header`, returning a pointer or `nil`. Returning `&a`, the address of a parameter, is safe in Go: the value lives as long as something points to it."
+  },
+  {
+   "from": 491,
+   "to": 501,
+   "title": "Build begins",
+   "note": "Runs the header and seller checks and starts the document.",
+   "go": "`&builder{...}` creates a struct and gives back a pointer to it. `(*Built, error)` returns one or the other."
+  },
+  {
+   "from": 502,
+   "to": 514,
+   "title": "Payment method and line count",
+   "note": "Defaults to `C`, or `CC` when there is a contractor, and must be in the list. A receipt has 1 to 300 lines.",
+   "go": "`strings.Fields` splits the code list at spaces into a slice."
+  },
+  {
+   "from": 515,
+   "to": 523,
+   "title": "Lines and the receipt total",
+   "note": "Each line is processed and totalled. Discounts on the whole receipt have their rates applied to the **net amount**, and are subtracted from the sum of line totals.\n\nIn the example: a 10% loyalty discount on net 162 is 16.2, and the total is 172.06 - 16.2 = 155.86.",
+   "go": "`in.Lines[:min(len(in.Lines), MaxLines)]` takes at most the first 300, so a huge input is not fully processed once it is already wrong."
+  },
+  {
+   "from": 524,
+   "to": 536,
+   "title": "Tax totals in a fixed order",
+   "note": "Collects the tax codes and sorts shorter ones first, then alphabetically, giving `T1`, `T2`, then `T10`. Zero totals are not listed.",
+   "why": "Go visits a map in random order. Without sorting, the same sale could give different bytes, and so a different uuid, each time.",
+   "go": "`cmp.Or` returns the first comparison that is not zero: length first, then text."
+  },
+  {
+   "from": 537,
+   "to": 546,
+   "title": "Sanity checks on totals",
+   "note": "Converts the total to EGP for the buyer rule, and refuses overflow or a negative total (receipt discounts bigger than the receipt)."
+  },
+  {
+   "from": 547,
+   "to": 557,
+   "title": "Buyer and shares",
+   "note": "Picks the threshold (yours, the 25,000 default, or zero when the check is off), then checks the buyer against the EGP total and splits the total if there is a contractor. These come last because they need the total.",
+   "lines": {
+    "549": "A negative threshold is reported and left as it is.",
+    "554": "`eta.Amount{}` is zero."
+   }
+  },
+  {
+   "from": 558,
+   "to": 561,
+   "title": "Stop if anything was wrong",
+   "note": "Any problem means no receipt at all: you get the whole list as `eta.FieldErrors`."
+  },
+  {
+   "from": 562,
+   "to": 572,
+   "title": "Fingerprint and bytes",
+   "note": "Compute the uuid from the finished document, write it into the header, and serialise once more to get the body you will store and send.",
+   "why": "From here on the bytes are frozen: what you stored is what is sent.",
+   "go": "`return nil, err` returns no result and the error; the caller checks `err` first."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "A line has total sale 200, a 10% discount and an additional 10% discount. What is the net sale?",
+   "options": [
+    "160",
+    "162",
+    "180",
+    "164"
+   ],
+   "answer": 1,
+   "why": "The list takes 20, then the additional one is 10% of the remaining 180, which is 18. 200 - 38 = 162."
+  },
+  {
+   "q": "A shelf price of 11.40 includes 14% VAT and `TaxInclusive` is set. What `unitPrice` is sent?",
+   "options": [
+    "11.40",
+    "9.804",
+    "12.996",
+    "10"
+   ],
+   "answer": 3,
+   "why": "11.40 x 100 / 114 = 10."
+  },
+  {
+   "q": "A sale of 30,000 EGP, buyer type left empty, no name or ID, default settings. What does `Build` do?",
+   "options": [
+    "Returns a receipt with a warning",
+    "Fills in an anonymous ID",
+    "Returns only errors, with `buyer_required` on the ID and the name",
+    "Accepts it, since the threshold is 150,000"
+   ],
+   "answer": 2,
+   "why": "Empty type means a person, 30,000 is above the 25,000 default, and any error means no receipt."
+  }
+ ],
+ "try": "Run `go test ./receipt -run 'TestTotals|TestDiscountsAndGenericTaxes' -v`, and check the sums in the comment of the second test against the notes on lines 217 to 297."
+}

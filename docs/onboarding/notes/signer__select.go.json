@@ -1,0 +1,81 @@
+{
+ "path": "signer/select.go",
+ "title": "Which certificate, when several match",
+ "summary": "A search by subject in the Windows certificate store can find more than one certificate, typically an old one and its renewal. This file holds the rule that picks one. It is plain Go with no Windows calls, so it can be tested on any system; `winstore_windows.go` uses it.",
+ "before": [
+  "A certificate is valid between two dates, called `NotBefore` and `NotAfter`.",
+  "The **subject** is the owner's name written inside the certificate."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 10,
+   "title": "Package, imports and one error",
+   "note": "The error for an empty search result is given a name, so both this file and the Windows code return the same one.",
+   "go": "A variable declared at package level with `errors.New` is a **sentinel error**: callers can test for it with `errors.Is`.",
+   "lines": {
+    "9": "Returned when nothing matched."
+   }
+  },
+  {
+   "from": 11,
+   "to": 16,
+   "title": "What it promises",
+   "note": "Takes the matches and the current time, and returns the **position** of the chosen one. Two candidates are tracked: `best`, among those valid now, and `latest`, among all of them. -1 means none yet.",
+   "why": "The time is passed in and not read from the clock inside, so a test can choose it.",
+   "go": "`(int, error)` means the function returns a number and possibly an error.",
+   "lines": {
+    "16": "Two positions, both starting at \"none\"."
+   }
+  },
+  {
+   "from": 17,
+   "to": 27,
+   "title": "One walk over the matches",
+   "note": "Every certificate competes for `latest`. Only those valid at `now` go on to compete for `best`. In both races the later end date wins.",
+   "go": "`for i, c := range certs` gives the position and the value. `continue` skips to the next one.",
+   "lines": {
+    "18": "A later end date than any seen so far.",
+    "21": "Not started yet, or already over.",
+    "22": "Skips the race for `best`.",
+    "24": "The later end date among the valid ones."
+   }
+  },
+  {
+   "from": 28,
+   "to": 35,
+   "title": "Pick the answer",
+   "note": "A valid certificate wins. With none valid, the one that expires last is returned anyway. With no certificate at all, the error.",
+   "why": "Returning an unusable certificate looks odd, but it still shows its dates, and the signing code can then say why it cannot be used. \"Not found\" would be misleading.",
+   "go": "A `switch` without a value works like a chain of `if` and `else if`.",
+   "lines": {
+    "34": "The list was empty."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "All matching certificates have expired. What does `pickBySubject` return?",
+   "options": [
+    "The not-found error",
+    "The one that expires last, with no error",
+    "The first in the list",
+    "Position -1"
+   ],
+   "answer": 1,
+   "why": "`latest` is the fallback when there is no valid one, so the signing code can report the real problem."
+  },
+  {
+   "q": "Why is this rule in its own file and not inside `winstore_windows.go`?",
+   "options": [
+    "Windows files may not contain loops",
+    "So it compiles and is tested on every system",
+    "To make it public",
+    "Because it signs documents"
+   ],
+   "answer": 1,
+   "why": "`winstore_windows.go` is built only for Windows. This file uses nothing from Windows."
+  }
+ ],
+ "try": "Run the rule's test, which works on any system: `go test ./signer -run TestPickBySubject -v`"
+}

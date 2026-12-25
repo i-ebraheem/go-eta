@@ -1,0 +1,362 @@
+<!-- {"id":"canonical","title":"One text to sign: canonical form","minutes":15,"line":"core"} -->
+<section class="chapter" id="ch-canonical" data-line="core">
+<h1>One text to sign</h1>
+<p class="lede">The same document can be written as JSON in countless ways: different spacing, different layout. A fingerprint needs one exact text. ETA defines how to get it, and <code>Serialize</code> does it.</p>
+
+<p>A <button type="button" class="term" data-term="digest">digest</button> (here <button type="button" class="term" data-term="sha-256">SHA-256</button>) is a short fingerprint of some bytes: change one byte and the fingerprint changes completely. You and ETA each compute it from the document, and the two must match. So both sides first turn the JSON into the same <b><button type="button" class="term" data-term="canonical">canonical</button></b> text.</p>
+
+<h2>The five rules</h2>
+<ol>
+<li>Property names are upper-cased and put in double quotes.</li>
+<li>Simple values are put in double quotes, <b>exactly as written</b>. <code>0.0</code> stays <code>0.0</code>.</li>
+<li>An object is its names and values one after another, in document order, with nothing in between.</li>
+<li>A list writes its name once, then the name again before every item.</li>
+<li>The top-level <code>signatures</code> property is skipped: it is added after signing.</li>
+</ol>
+<p class="note">The rules are written above the function, <a class="src" href="#/read/serialize.go?L=11">serialize.go:11</a>.</p>
+
+<h2>Watch it happen, then edit it</h2>
+<div class="panel lab">
+<div class="row" role="group" aria-label="Samples">
+<button type="button" class="btn ghost small" data-s="0">Small invoice</button>
+<button type="button" class="btn ghost small" data-s="1">Same, reformatted</button>
+<button type="button" class="btn ghost small" data-s="2">45.5 written as 45.50</button>
+<button type="button" class="btn ghost small" data-s="3">Two fields swapped</button>
+</div>
+<label class="field">JSON in (edit it)<textarea rows="11" spellcheck="false" autocomplete="off"></textarea></label>
+<p class="err" role="alert"></p>
+<div class="row">
+<button type="button" class="btn small" data-a="play">Play</button>
+<button type="button" class="btn ghost small" data-a="step">One step</button>
+<button type="button" class="btn ghost small" data-a="back">Back</button>
+<button type="button" class="btn ghost small" data-a="end">Show all</button>
+<span class="note" data-o="count"></span>
+</div>
+<div class="two">
+<div><b class="note">Where we are</b><pre class="code src-view" tabindex="0" aria-label="The input with the current piece highlighted"></pre></div>
+<div><b class="note">Canonical text</b><pre class="code canon" tabindex="0" aria-label="Canonical text so far"></pre></div>
+</div>
+<p class="say" aria-live="polite"></p>
+<div class="hash"><span class="tag">SHA-256</span> <span class="out" data-o="hash" aria-live="polite"></span><br><span class="note" data-o="same"></span></div>
+</div>
+
+<h2>Why it keeps the number's text</h2>
+<p>Go normally turns a JSON number into a float. <code>Serialize</code> asks the decoder not to, so <code>45.50</code> stays <code>45.50</code>.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/serialize.go?L=27">serialize.go, lines 27 to 29</a></figcaption><pre class="code" data-src="serialize.go" data-from="27" data-to="29" tabindex="0"><code>	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.UseNumber()
+	root, err := parseNode(dec)</code></pre></figure>
+<p>It also keeps the order of properties, which a Go map would lose. That is what the small <code>node</code> type is for.</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/serialize.go?L=41">serialize.go, lines 41 to 48</a></figcaption><pre class="code" data-src="serialize.go" data-from="41" data-to="48" tabindex="0"><code>// node is an order-preserving JSON value.
+type node struct {
+	keys  []string // object keys in document order
+	vals  []*node  // object values (parallel to keys) or array items
+	isObj bool
+	isArr bool
+	lit   string // scalar text
+}</code></pre></figure>
+<p>And the walk itself:</p>
+<figure class="snip"><figcaption><a class="src" href="#/read/serialize.go?L=87">serialize.go, lines 87 to 108</a></figcaption><pre class="code" data-src="serialize.go" data-from="87" data-to="108" tabindex="0"><code>func writeNode(b *strings.Builder, n *node, root bool) {
+	switch {
+	case n.isObj:
+		for i, k := range n.keys {
+			if root &amp;&amp; strings.EqualFold(k, "signatures") {
+				continue
+			}
+			name := quote(strings.ToUpper(k))
+			b.WriteString(name)
+			v := n.vals[i]
+			if v.isArr {
+				for _, item := range v.vals {
+					b.WriteString(name)
+					writeNode(b, item, false)
+				}
+				continue
+			}
+			writeNode(b, v, false)
+		}
+	case n.isArr:
+		for _, item := range n.vals {
+			writeNode(b, item, false)</code></pre></figure>
+
+<div class="callout key"><p><b>The rule that follows from all this:</b> the bytes hashed are the bytes stored are the bytes sent. Once a document is signed or has its identity, never decode it and encode it again. To send several, go-eta glues the stored bytes together (<a class="src" href="#/read/invoice/api.go?L=43">invoice/api.go:43</a>).</p></div>
+<p>The proof that the walk is right is a test against the pair of files in ETA's developer kit: <a class="src" href="#/read/serialize_test.go?L=12">serialize_test.go:12</a>. That shows agreement with the sample, not with the real service.</p>
+</section>
+<style>
+#ch-canonical a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-canonical figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-canonical figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-canonical figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-canonical .diagram svg{width:100%;overflow:visible}
+#ch-canonical .diagram svg text{fill:var(--ink)}
+#ch-canonical .diagram svg .dim{fill:var(--ink-2)}
+#ch-canonical .diagram svg .mono{font-family:var(--font-mono)}
+#ch-canonical .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-canonical .row.tight{margin:0}
+#ch-canonical .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-canonical .note{font-size:.9rem;color:var(--ink-2)}
+#ch-canonical .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-canonical details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-canonical summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-canonical details[open]>summary{margin-bottom:10px}
+
+#ch-canonical textarea{font:13px/1.5 var(--font-mono);width:100%;resize:vertical;white-space:pre;tab-size:2}
+#ch-canonical .err{color:var(--bad);font-weight:700;margin:0 0 .6em}
+#ch-canonical .err:empty{display:none}
+#ch-canonical .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+#ch-canonical .two>div{min-width:0}
+#ch-canonical .two pre{height:300px;margin:4px 0 8px;font-size:12.5px}
+#ch-canonical .canon{white-space:pre-wrap;overflow-wrap:anywhere}
+#ch-canonical mark{background:var(--line);color:var(--surface);border-radius:3px}
+#ch-canonical .canon mark.again{background:var(--warn)}
+#ch-canonical .say{min-height:3.2em;margin:0 0 .6em}
+#ch-canonical .hash .out{font-size:.8rem}
+</style>
+<script>
+(()=>{
+const ID = 'canonical';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+/* BEGIN PORT serialize */
+/* Port of serialize.go: an order-preserving JSON reader that keeps number literals, then the same walk. */
+function parseJSON(src) {
+  if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
+  let i = 0, depth = 0;
+  const fail = what => { throw new Error('serialize: ' + what + ' at character ' + (i + 1)); };
+  const ws = () => { while (i < src.length && ' \t\r\n'.includes(src[i])) i++; };
+  const string = () => {
+    const start = i++;
+    let out = '';
+    for (;;) {
+      if (i >= src.length) fail('unterminated string');
+      const c = src[i];
+      if (c === '"') { i++; break; }
+      if (c < ' ') fail('control character in a string');
+      if (c !== '\\') { out += c; i++; continue; }
+      const e = src[i + 1];
+      if (e === 'u') {
+        const hex = src.slice(i + 2, i + 6);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail('bad \\u escape');
+        out += String.fromCharCode(parseInt(hex, 16)); i += 6;
+      } else {
+        const m = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+        if (!Object.hasOwn(m, e)) fail('bad escape');
+        out += m[e]; i += 2;
+      }
+    }
+    /* Go decodes a lone surrogate to U+FFFD. */
+    return { start, end: i, value: out.replace(/\p{Surrogate}/gu, '\ufffd') };
+  };
+  const value = () => {
+    ws();
+    const start = i, c = src[i];
+    if (c === '{' || c === '[') {
+      if (++depth > 500) fail('nesting too deep for this page');
+      const isObj = c === '{', close = isObj ? '}' : ']';
+      const node = { isObj, isArr: !isObj, keys: [], vals: [], start };
+      i++; ws();
+      if (src[i] === close) i++;
+      else for (;;) {
+        if (isObj) {
+          ws();
+          if (src[i] !== '"') fail('expected a property name');
+          node.keys.push(string());
+          ws();
+          if (src[i] !== ':') fail('expected ":"');
+          i++;
+        }
+        node.vals.push(value());
+        ws();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === close) { i++; break; }
+        fail('expected "," or "' + close + '"');
+      }
+      depth--;
+      node.end = i;
+      return node;
+    }
+    if (c === '"') { const s = string(); return { lit: s.value, start: s.start, end: s.end }; }
+    const word = /^(true|false|null)/.exec(src.slice(i, i + 5));
+    if (word) { i += word[0].length; return { lit: word[0] === 'null' ? '' : word[0], start, end: i }; }
+    const num = /-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/y;
+    num.lastIndex = i;
+    const m = num.exec(src);
+    if (!m) fail('expected a value');
+    i += m[0].length;
+    return { lit: m[0], start, end: i };
+  };
+  const root = value();
+  ws();
+  if (i < src.length) fail('trailing data');
+  return { root, src };
+}
+/* strings.ToUpper maps one code point to one code point. */
+const upper = s => Array.from(s, c => {
+  /* Letters newer than Go's Unicode tables stay as they are. */
+  if (/[\u019b\u0264\u1c8a\ua7cd\ua7db\u{10d70}-\u{10d85}]/u.test(c)) return c;
+  const u = c.toUpperCase();
+  return [...u].length === 1 ? u : (upperOne[c] || c);
+}).join('');
+const upperOne = (() => {
+  const m = {};
+  for (let c = 0x1f80; c <= 0x1faf; c++) if ((c & 15) < 8) m[String.fromCharCode(c)] = String.fromCharCode(c + 8);
+  m['\u1fb3'] = '\u1fbc'; m['\u1fc3'] = '\u1fcc'; m['\u1ff3'] = '\u1ffc';
+  return m;
+})();
+/* encoding/json with SetEscapeHTML(false). */
+const quote = s => JSON.stringify(s).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+const isSignatures = k => k.replace(/\u017f/g, 's').toLowerCase() === 'signatures' && k.length === 10;
+/* emit(text, kind, start, end) is called once per piece, in output order; kind is name, again, value or skip. */
+function walk(n, root, emit) {
+  if (n.isObj) {
+    n.keys.forEach((k, i) => {
+      const v = n.vals[i];
+      if (root && isSignatures(k.value)) { emit('', 'skip', k.start, v.end); return; }
+      const name = quote(upper(k.value));
+      emit(name, 'name', k.start, k.end);
+      if (v.isArr) {
+        for (const item of v.vals) { emit(name, 'again', item.start, item.end); walk(item, false, emit); }
+        return;
+      }
+      walk(v, false, emit);
+    });
+  } else if (n.isArr) {
+    for (const item of n.vals) walk(item, false, emit);
+  } else emit(quote(n.lit), 'value', n.start, n.end);
+}
+function serialize(text) {
+  let out = '';
+  walk(parseJSON(text).root, true, t => out += t);
+  return out;
+}
+/* END PORT serialize */
+/* BEGIN PORT sha256 */
+/* SHA-256 of a string's UTF-8 bytes, lower-case hex. */
+function sha256(text) {
+  const K = [], H = [], frac = x => ((x - Math.floor(x)) * 4294967296) >>> 0;
+  for (let n = 2; K.length < 64; n++) {
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+    if (!prime) continue;
+    if (H.length < 8) H.push(frac(Math.sqrt(n)));
+    K.push(frac(Math.cbrt(n)));
+  }
+  const data = new TextEncoder().encode(text), len = data.length;
+  const total = ((len + 9 + 63) >> 6) << 6, buf = new Uint8Array(total), view = new DataView(buf.buffer);
+  buf.set(data); buf[len] = 0x80;
+  view.setUint32(total - 8, Math.floor(len / 536870912)); view.setUint32(total - 4, (len << 3) >>> 0);
+  const w = new Uint32Array(64), rot = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+      const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((v, i) => H[i] = (H[i] + v) >>> 0);
+  }
+  return H.map(v => v.toString(16).padStart(8, '0')).join('');
+}
+/* END PORT sha256 */
+const BASE = `{
+  "documentType": "I",
+  "internalID": "INV-1",
+  "invoiceLines": [
+    { "description": "Steel sheet", "quantity": 10, "unitValue": { "amountEGP": 45.5 } },
+    { "description": "Bolts", "quantity": 2, "unitValue": { "amountEGP": 0.0 } }
+  ],
+  "signatures": [ { "signatureType": "I", "value": "..." } ]
+}`;
+const SAMPLES = [
+  BASE,
+  BASE.replace(/\n\s*/g, ''),
+  BASE.replace('45.5 ', '45.50 '),
+  BASE.replace('"documentType": "I",\n  "internalID": "INV-1",', '"internalID": "INV-1",\n  "documentType": "I",'),
+];
+function init() {
+  const area = $('textarea'), err = $('.err'), view = $('.src-view'), canon = $('.canon'), say = $('.say');
+  const count = $('[data-o=count]'), hashOut = $('[data-o=hash]'), same = $('[data-o=same]'), play = $('[data-a=play]');
+  const baseHash = sha256(serialize(BASE));
+  let pieces = [], text = '', at = 0, playing = false;
+  const stop = () => { playing = false; stopTimers(); play.textContent = 'Play'; };
+  const describe = p => !p ? 'Press Play, or take one step at a time.'
+    : p.kind === 'name' ? `Property name: upper-cased and quoted, ${p.out}.`
+    : p.kind === 'again' ? `Next item of a list: the name ${p.out} is written again before it.`
+    : p.kind === 'value' ? `Simple value: quoted exactly as written, ${p.out}.`
+    : 'The top-level signatures property is skipped entirely.';
+  const scroll = (box, m) => { if (m) box.scrollTop = Math.max(0, m.offsetTop - box.offsetTop - box.clientHeight / 2); };
+  const draw = () => {
+    const p = pieces[at - 1];
+    view.innerHTML = p ? esc(text.slice(0, p.start)) + `<mark>${esc(text.slice(p.start, p.end))}</mark>` + esc(text.slice(p.end)) : esc(text);
+    canon.innerHTML = pieces.slice(0, at).map((q, i) => i === at - 1 ? `<mark class="${q.kind}">${esc(q.out)}</mark>` : esc(q.out)).join('');
+    say.textContent = describe(p);
+    count.textContent = pieces.length ? `step ${at} of ${pieces.length}` : '';
+    scroll(view, view.querySelector('mark'));
+    canon.scrollTop = canon.scrollHeight;
+  };
+  const load = showAll => {
+    stop();
+    pieces = [];
+    text = area.value.replace(/^\ufeff/, '');
+    try {
+      const parsed = parseJSON(text);
+      walk(parsed.root, true, (out, kind, start, end) => pieces.push({ out, kind, start, end }));
+      const full = pieces.map(p => p.out).join(''), h = sha256(full);
+      err.textContent = '';
+      hashOut.textContent = h;
+      same.textContent = h === baseHash ? 'Same fingerprint as the small invoice.' : 'A different fingerprint from the small invoice.';
+    } catch (e) {
+      pieces = [];
+      err.textContent = e.message;
+      hashOut.textContent = 'none: the input is not valid JSON';
+      same.textContent = '';
+    }
+    at = showAll ? pieces.length : 0;
+    draw();
+    if (showAll) say.textContent = 'This is the whole canonical text. Press Play to watch it being built.';
+  };
+  const tick = () => {
+    if (!playing) return;
+    if (at >= pieces.length) { stop(); return; }
+    at++; draw();
+    later(tick, 550);
+  };
+  on(area, 'input', () => load(true));
+  $$('[data-s]').forEach(b => on(b, 'click', () => { area.value = SAMPLES[b.dataset.s]; load(true); }));
+  on(play, 'click', () => {
+    if (playing) { stop(); return; }
+    if (at >= pieces.length) at = 0;
+    if (still()) { at = pieces.length; draw(); return; }
+    playing = true; play.textContent = 'Pause'; say.setAttribute('aria-live', 'off'); tick();
+  });
+  on($('[data-a=step]'), 'click', () => { stop(); say.setAttribute('aria-live', 'polite'); if (at >= pieces.length) at = 0; if (pieces.length) at++; draw(); });
+  on($('[data-a=back]'), 'click', () => { stop(); say.setAttribute('aria-live', 'polite'); at = Math.max(0, at - 1); draw(); });
+  on($('[data-a=end]'), 'click', () => { stop(); at = pieces.length; draw(); });
+  area.value = SAMPLES[0];
+  load(true);
+}
+})();
+</script>

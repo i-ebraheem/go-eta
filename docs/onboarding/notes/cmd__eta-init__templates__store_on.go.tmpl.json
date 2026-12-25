@@ -1,0 +1,96 @@
+{
+ "path": "cmd/eta-init/templates/store_on.go.tmpl",
+ "title": "The blank you have to fill in: your database",
+ "summary": "The template for `store_on.go`, the one generated file you must write yourself. It is the bridge between go-eta's queue and your tables. As generated, every method returns a \"not implemented\" error.",
+ "before": [
+  "go-eta owns no tables: your application stores one **row** per document to send.",
+  "A row has a status (`pending`, then `submitted`, then `valid` or a refusal), the document's bytes and a count of send attempts."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 14,
+   "title": "Build tag and imports",
+   "note": "Like `eta_on.go`, this file is left out of a `-tags noeta` build, because it imports go-eta.\n\nThe template instructions: `{{.Package}}` is the package name; `{{if .Invoice -}}` ... `{{end -}}` includes the `invoice` import only for invoices. Here the `-` is on the right side, so it removes the line break **after** the instruction.",
+   "go": "A blank line inside `import` separates standard library packages from others, a convention only."
+  },
+  {
+   "from": 15,
+   "to": 28,
+   "title": "Advice for your database code",
+   "note": "Two traps, written where you will implement them. An **ORM** (a library that maps rows to objects) often skips fields that hold zero, but here zero means something: `Attempts` 0 says nothing was ever sent. And with a single database connection, close your query results before returning.",
+   "why": "`Save` must really be written when it returns: the runner records an attempt **before** sending. If that record sat in an outer transaction that is later rolled back, a sent document would look unsent.",
+   "lines": {
+    "16": "Insert rows in your own business transaction, not through this store."
+   }
+  },
+  {
+   "from": 29,
+   "to": 37,
+   "title": "Several processes on one table",
+   "note": "If more than one copy of your program works on the same rows, add a **claim**: a time limited reservation of a row. `Claim` takes it, `Release` gives it back, and `Save` must refuse with `queue.ErrClaimLost` when the claim is no longer yours.",
+   "why": "Without claims two processes could send the same document.",
+   "watch": "The rule on lines 34 and 35 protects you from deleting a document ETA may already have. Only a pending, unclaimed row with zero attempts is safe.",
+   "lines": {
+    "31": "The condition adds the receipt sentence: claimed receipts still have to be listed, or later ones would overtake them."
+   }
+  },
+  {
+   "from": 38,
+   "to": 46,
+   "title": "The store type",
+   "note": "`errNotImplemented` is what every blank method returns, so a forgotten one is loud. `store` holds your dependencies and `kind`, which tells invoice rows from receipt rows.",
+   "go": "`var _ queue.Store = store{}` creates nothing you can use. It makes the compiler check that `store` has every method of `queue.Store`; a missing one breaks the build here, not later."
+  },
+  {
+   "from": 47,
+   "to": 58,
+   "title": "Due: what should be sent",
+   "note": "Return up to `limit` pending rows, oldest first, with the body exactly as stored. The comment changes with what you generate.\n\nFor invoices, skip rows that are waiting for a later retry time (`NextAttempt`). For receipts, include them, in chain order.",
+   "why": "A waiting receipt must still be visible, so the runner stops there instead of sending the ones after it. A waiting invoice would only take up room in the limit.",
+   "go": "`(s store)` is the **receiver**: `Due` is a method of `store`. It returns a list and an error."
+  },
+  {
+   "from": 59,
+   "to": 69,
+   "title": "ToPoll: what to ask about",
+   "note": "**Polling** means asking ETA again about documents it already took. Return the submitted rows, plus accepted ones you still watch, since they can later be rejected by the receiver or cancelled. Leave out rows whose `NextAttempt` is in the future, and put the one saved longest ago first.",
+   "lines": {
+    "61": "How long to keep watching is your decision."
+   },
+   "why": "Every row must get its turn. A status check that fails is saved without `Checked`, so if you order by the last check, failing rows stay at the front, fill the limit and keep newer rows waiting for good."
+  },
+  {
+   "from": 70,
+   "to": 78,
+   "title": "Save: write the outcome",
+   "note": "Write the runner's update to one row. Some fields are always written, others only when they carry something, so an empty value never erases a stored one. `u.At` is recorded as the time of the last save on every call; the last-check time and the cancellation and rejection state only when ETA actually reported on the document (`Checked`).",
+   "watch": "Keep `Body` byte for byte. A JSON column type may reorder or respace it, and then the stored document is no longer the one that was signed or hashed. Use a blob (raw bytes) column."
+  },
+  {
+   "from": 79,
+   "to": 89,
+   "title": "invoiceInput: your invoice behind the row",
+   "note": "Only for invoices. Given a row ID, load your business invoice and describe it as go-eta's `invoice.Input`. It is used to build the document before the first send, and again if no send can have reached ETA.",
+   "why": "When you reset a refused row, give it a new issue time: later, when an answer is lost, the search for the document compares issue times and must not find the refused one.",
+   "lines": {
+    "79": "The template condition: a receipt-only store has no such method.",
+    "85": "Do not wrap the error; return it as it is."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why should `Due` for receipts include rows whose retry time is in the future?",
+   "options": [
+    "So they are sent immediately",
+    "So the runner can stop there and nothing overtakes them in the chain",
+    "To count them in the report",
+    "Because SQL cannot filter by time"
+   ],
+   "answer": 1,
+   "why": "The ordered runner stops at the first row that is not yet due. If it is hidden, later receipts would be sent first."
+  }
+ ],
+ "try": "See the blanks in a generated store (from the repository root): `d=$(mktemp -d) && printf 'module example.com/app\\n\\ngo 1.26.0\\n' > $d/go.mod && go build -o $d/eta-init ./cmd/eta-init && (cd $d && ./eta-init -kind both -dir tax >/dev/null && grep -n errNotImplemented tax/store_on.go)`"
+}

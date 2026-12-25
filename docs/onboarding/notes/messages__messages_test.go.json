@@ -1,0 +1,27 @@
+{
+ "path": "messages/messages_test.go",
+ "title": "No code left without words",
+ "summary": "The clever test here reads the source of the whole repository, collects every constant whose name starts with `Code`, and checks that each has Arabic and English text. Two more tests cover the signature codes and the order of preference.",
+ "before": [
+  "Go's standard library can parse Go source into a tree of its parts, called an **AST** (abstract syntax tree)."
+ ],
+ "segments": [
+  {"from": 1, "to": 16, "title": "Imports", "note": "Besides the usual, the `go/ast`, `go/parser` and `go/token` packages that read Go code."},
+  {"from": 17, "to": 38, "title": "Walk the repository",
+   "note": "Starts at `..` (the repository root), skips hidden folders and `testdata`, and reads every non-test `.go` file.",
+   "go": "`filepath.WalkDir` calls a function for every file and folder; returning `filepath.SkipDir` leaves a folder out."},
+  {"from": 39, "to": 76, "title": "Find the Code constants",
+   "note": "In each file it visits the constant declarations and keeps the text of every name starting with `Code`. A constant that merely repeats another one is skipped, since the value is found where it is written. Anything it cannot read fails the test.",
+   "why": "A new code added anywhere is noticed without anyone having to remember this list."},
+  {"from": 77, "to": 89, "title": "One check",
+   "note": "Sets a recognisable English fallback, then requires real Arabic (at least one of a handful of common Arabic letters) and real English."},
+  {"from": 90, "to": 100, "title": "Every module code",
+   "note": "Fails if fewer than 30 codes were found, which would mean the search itself broke. Each code is checked with and without a field, which covers both meanings of `duplicate`."},
+  {"from": 101, "to": 112, "title": "Every signature code",
+   "note": "Builds the list of ITIDA numbers the package claims to know and checks each."},
+  {"from": 113, "to": 126, "title": "Preference and fallback",
+   "note": "ETA's Arabic text must win; an unknown code (`CF999`) falls back to the message; the two kinds of `duplicate` must read differently. The sample `ضريبة غير صحيحة` means \"incorrect tax\"."}
+ ],
+ "quiz": [],
+ "try": "`go test ./messages -v`"
+}

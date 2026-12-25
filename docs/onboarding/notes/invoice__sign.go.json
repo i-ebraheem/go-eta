@@ -1,0 +1,128 @@
+{
+  "path": "invoice/sign.go",
+  "title": "From document to signed bytes",
+  "summary": "The step between building an invoice and sending it: turn the document into JSON, compute its fingerprint, sign it, and return the exact bytes to store and submit. It joins `eta.Serialize`, the `cades` package and a `signer.Signer`.",
+  "before": [
+    "**Canonical serialization** is one agreed way to spell a document as text, so that everyone who computes a fingerprint from it gets the same answer.",
+    "A **digest** (here SHA-256, written in hex) is a short fingerprint of that text.",
+    "A **certificate** is valid only between two dates.",
+    "**Marshal** means turning a Go value into bytes, here JSON."
+  ],
+  "segments": [
+    {
+      "from": 1,
+      "to": 14,
+      "title": "Package and imports",
+      "note": "`sha256` and `hex` make the fingerprint, `time` handles dates. From this module: `eta` (serialization), `cades` (the signature format) and `signer` (the key).",
+      "go": "Imports are grouped: Go's own packages first, then this module's."
+    },
+    {
+      "from": 15,
+      "to": 20,
+      "title": "Two named certificate errors",
+      "note": "Callers can recognise an expired or not-yet-valid certificate and tell the user to renew it.",
+      "go": "`var ( ... )` declares several package-level values. These are **sentinel errors**, matched with `errors.Is`."
+    },
+    {
+      "from": 21,
+      "to": 26,
+      "title": "What Sign returns",
+      "note": "`Body` is the finished JSON, `Hash` the fingerprint of the canonical text. The comment on `Body` is a house rule: the bytes you hashed are the bytes you store are the bytes you send.",
+      "why": "Re-creating JSON later could spell a number or a character differently, and then it no longer matches the signature.",
+      "lines": {
+        "24": "Store and submit these bytes as they are.",
+        "25": "64 hex characters."
+      }
+    },
+    {
+      "from": 27,
+      "to": 37,
+      "title": "Hash a stored body",
+      "note": "For an application that kept only the body: serialize it to the canonical text and hash that. The `signatures` field is left out of the canonical text, so the signed and unsigned forms give the same hash.",
+      "go": "`sha256.Sum256` returns an array; `sum[:]` views it as a slice, which `hex.EncodeToString` wants.",
+      "lines": {
+        "30": "Takes the JSON bytes of a document.",
+        "31": "`eta.Serialize` builds the canonical text from the JSON.",
+        "35": "Fingerprint of the canonical text.",
+        "36": "Turns 32 bytes into 64 readable characters."
+      }
+    },
+    {
+      "from": 38,
+      "to": 49,
+      "title": "Sign: work on a copy, without signatures",
+      "note": "Copy the document, clear any old signatures, and turn the copy into JSON. The caller's document is untouched.",
+      "why": "A signature must be computed over the document without signatures, and changing the caller's object behind their back would be a surprise.",
+      "go": "`d := *doc` copies the struct the pointer points to. It is a **shallow** copy: lists inside are still shared, which is safe here because only the `Signatures` field is replaced, not edited.",
+      "lines": {
+        "43": "`now` is passed in so that tests can choose the time. `opts` are passed on to `cades`.",
+        "45": "Remove old signatures from the copy.",
+        "46": "First JSON: without signatures."
+      }
+    },
+    {
+      "from": 50,
+      "to": 61,
+      "title": "Fingerprint, and the unsigned version",
+      "note": "Build the canonical text and hash it. Documents of version `0.9` are returned right away, unsigned, and need no signer. Every other version requires one.",
+      "lines": {
+        "50": "The text whose fingerprint gets signed.",
+        "55": "The same value `Hash` would return.",
+        "56": "Version 0.9 is meant for pre-production testing only (see `document.go`).",
+        "57": "Unsigned: body and hash only.",
+        "60": "With no signer for a 1.0 document, say so with the same error `signer.Open` uses."
+      }
+    },
+    {
+      "from": 62,
+      "to": 71,
+      "title": "Check the certificate first",
+      "note": "Refuse if the certificate is missing, expired, or not valid yet at `now`.",
+      "why": "This happens before the key is used, so a token is not asked for a PIN only to produce a useless signature.",
+      "go": "`%w` wraps the named error so `errors.Is(err, ErrCertExpired)` still works, while the message adds the date. `\"2006-01-02\"` is Go's way to describe a date layout: you write how its reference date would look.",
+      "lines": {
+        "63": "The certificate tells us the dates.",
+        "66": "Past the end date.",
+        "69": "Before the start date."
+      }
+    },
+    {
+      "from": 72,
+      "to": 82,
+      "title": "Sign and assemble",
+      "note": "Sign the **canonical text** (not the JSON), put the result in `signatures` with type `I` (the issuer's signature), and produce the final JSON.",
+      "watch": "The JSON is built twice on purpose: once without the signature to get the text to sign, once with it to send. The signature field is ignored by the canonical form, so both agree.",
+      "lines": {
+        "72": "`[]byte(canonical)` converts text to bytes.",
+        "76": "One signature of type `I`, issuer.",
+        "77": "Second JSON: now with the signature.",
+        "81": "`Body` is the signed JSON, `Hash` is the fingerprint computed above."
+      }
+    }
+  ],
+  "quiz": [
+    {
+      "q": "What exactly is handed to `cades` to be signed?",
+      "options": [
+        "The canonical serialization of the document without signatures",
+        "The final JSON including signatures",
+        "Only the hex hash string",
+        "The Go struct"
+      ],
+      "answer": 0,
+      "why": "`cades.SignBase64` receives `[]byte(canonical)`."
+    },
+    {
+      "q": "A version 1.0 document and an expired certificate: what happens?",
+      "options": [
+        "It signs anyway and ETA decides",
+        "It returns `ErrCertExpired` before using the key",
+        "It returns the document unsigned",
+        "It asks the token for a new certificate"
+      ],
+      "answer": 1,
+      "why": "The date check comes before `cades.SignBase64`."
+    }
+  ],
+  "try": "Run the test that signs, verifies and tries the failure cases: `go test ./invoice -run '^TestSign$' -v`"
+}

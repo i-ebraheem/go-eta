@@ -1,0 +1,158 @@
+<!-- {"id":"start","title":"Welcome aboard","minutes":8,"line":"core"} -->
+<section class="chapter" id="ch-start" data-line="core">
+<h1>Welcome aboard</h1>
+<p class="lede">A shop sells something. The tax authority must hear about it, in exactly the right form. This repository is the part that does the telling, so that each application does not have to learn how on its own.</p>
+
+<h2>One sale, five stops</h2>
+<p>Ride along with a single sale. Choose a stop, or use the arrows.</p>
+<figure class="diagram">
+<svg viewBox="0 0 340 92" role="img" aria-label="A line with five stations: sale, document, seal, send, answer">
+  <path d="M30 40H310" stroke="var(--l-core)" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <g data-st="0"><circle cx="30" cy="40" r="13"/><text x="30" y="72" text-anchor="middle">Sale</text></g>
+  <g data-st="1"><circle cx="100" cy="40" r="13"/><text x="100" y="72" text-anchor="middle">Document</text></g>
+  <g data-st="2"><circle cx="170" cy="40" r="13"/><text x="170" y="72" text-anchor="middle">Identity</text></g>
+  <g data-st="3"><circle cx="240" cy="40" r="13"/><text x="240" y="72" text-anchor="middle">Send</text></g>
+  <g data-st="4"><circle cx="310" cy="40" r="13"/><text x="310" y="72" text-anchor="middle">Answer</text></g>
+</svg>
+<div class="row tight">
+  <button type="button" class="btn ghost small" data-go="-1">Previous stop</button>
+  <button type="button" class="btn small" data-go="1">Next stop</button>
+</div>
+<div class="story" aria-live="polite">
+  <div><h3>1. A sale happens</h3><p>A company sells steel sheets to another company, or a shop sells a coffee to a person at the counter. The application you work near (a till, an accounting system, a clinic's billing screen) records it in its own database. go-eta is not involved yet.</p></div>
+</div>
+</figure>
+
+<h2>Who this is for</h2>
+<p>go-eta is a Go <b>module</b>: a folder of code that other programs import and build into themselves. It is not a server, not a website and not an app. <button type="button" class="term" data-term="eta">ETA</button> is the Egyptian Tax Authority. Any application that must report sales to it needs the same hard parts: exact money arithmetic, a very particular text form of each document, a digital signature, a login that expires, and a careful way of resending after a network failure. Write those once, test them well, and share them.</p>
+<div class="grid2">
+  <div class="panel"><h3>go-eta does</h3><ul><li>build and check documents</li><li>compute identities and signatures</li><li>talk to ETA's HTTP services</li><li>run a resend-safe queue over rows you give it</li><li>offer a fake ETA for tests</li></ul></div>
+  <div class="panel"><h3>Your application does</h3><ul><li>own the database and its transactions</li><li>read the settings and keep the secrets</li><li>decide when the queue runs</li><li>log, show screens, translate errors</li><li>decide whether ETA is on at all</li></ul></div>
+</div>
+<p>The <a class="src" href="#/read/README.md?L=9">README says it in one sentence</a>: it owns no tables, opens no transactions, reads no settings, logs nothing and runs no background work of its own. Keep that sentence in your head. It explains many design choices you will meet.</p>
+
+<div class="callout warn"><p><b>Before anything else.</b> This code has been tested against fake servers and the samples in ETA's developer kit (the <button type="button" class="term" data-term="sdk">SDK</button>) only. Nothing has been run against the real ETA, neither the test environment nor production. When this guide says what ETA does, read it as "what the SDK says, or what the fake does".</p></div>
+
+<h2>The city map</h2>
+<p>This guide treats the repository as a city with a metro. Every file is a station. Files that belong together share a coloured line. Pick a line to see where it goes.</p>
+<figure class="diagram">
+<div class="lines" role="group" aria-label="Lines of the map">
+  <button type="button" data-l="core" aria-pressed="true"><i></i>Core</button>
+  <button type="button" data-l="invoice" aria-pressed="false"><i></i>Invoice</button>
+  <button type="button" data-l="receipt" aria-pressed="false"><i></i>Receipt</button>
+  <button type="button" data-l="queue" aria-pressed="false"><i></i>Queue</button>
+  <button type="button" data-l="ref" aria-pressed="false"><i></i>Reference</button>
+  <button type="button" data-l="tools" aria-pressed="false"><i></i>Tools</button>
+</div>
+<div class="stations" aria-live="polite"></div>
+</figure>
+
+<h2>How to use this guide</h2>
+<ul>
+  <li><b>Chapters</b> (this kind of page) teach an idea. Read them in order the first time. They build on each other.</li>
+  <li><b>The reader</b> shows every file of the repository with notes beside the lines. A link such as <a class="src" href="#/read/amount.go?L=23">amount.go:23</a> takes you straight there.</li>
+  <li><b>Dotted words</b> such as <button type="button" class="term" data-term="digest">digest</button> open a short definition.</li>
+  <li><b>Things you can play with</b> are meant to be broken. Type nonsense, pull the network, edit a receipt.</li>
+</ul>
+<div class="callout key"><p>You do not need to know Go or tax law to start. Read <a href="#/learn/eta-world">The world of ETA</a> next, then <a href="#/learn/go-primer">Just enough Go</a>.</p></div>
+</section>
+
+<style>
+#ch-start a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-start figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-start figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-start figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-start .diagram svg{width:100%;overflow:visible}
+#ch-start .diagram svg text{fill:var(--ink)}
+#ch-start .diagram svg .dim{fill:var(--ink-2)}
+#ch-start .diagram svg .mono{font-family:var(--font-mono)}
+#ch-start .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-start .row.tight{margin:0}
+#ch-start .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-start .note{font-size:.9rem;color:var(--ink-2)}
+#ch-start .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-start details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-start summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-start details[open]>summary{margin-bottom:10px}
+
+#ch-start .diagram svg circle{fill:var(--surface);stroke:var(--l-core);stroke-width:5}
+#ch-start .diagram svg g[data-st]{cursor:pointer}
+#ch-start .diagram svg g.on circle{fill:var(--ink);stroke:var(--l-core)}
+#ch-start .diagram svg g.on text{font-weight:800}
+#ch-start .diagram svg text{font-size:13px}
+#ch-start .story{min-height:150px}
+#ch-start .story h3{margin-top:14px}
+#ch-start .lines{display:flex;flex-wrap:wrap;gap:8px}
+#ch-start .lines button{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:4px 14px;border-radius:999px;border:2px solid var(--rule);background:var(--surface);cursor:pointer;font-weight:750}
+#ch-start .lines button[aria-pressed=true]{border-color:var(--ink)}
+#ch-start .lines i{width:22px;height:8px;border-radius:4px;background:var(--line)}
+#ch-start .lines [data-l=core]{--line:var(--l-core)}#ch-start .lines [data-l=invoice]{--line:var(--l-invoice)}#ch-start .lines [data-l=receipt]{--line:var(--l-receipt)}
+#ch-start .lines [data-l=queue]{--line:var(--l-queue)}#ch-start .lines [data-l=ref]{--line:var(--l-ref)}#ch-start .lines [data-l=tools]{--line:var(--l-tools)}
+#ch-start .stations{margin-top:14px}
+#ch-start .stations ol{list-style:none;margin:0;padding:0}
+#ch-start .stations li{position:relative;padding:0 0 14px 34px}
+#ch-start .stations li::before{content:"";position:absolute;left:0;top:4px;width:16px;height:16px;border-radius:50%;border:4px solid var(--line);background:var(--surface);box-sizing:border-box;z-index:1}
+#ch-start .stations li:not(:last-child)::after{content:"";position:absolute;left:5px;top:16px;bottom:-6px;width:6px;background:var(--line)}
+</style>
+
+<script>
+(()=>{
+const ID = 'start';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+const STORY = [
+  ['1. A sale happens', 'A company sells steel sheets to another company, or a shop sells a coffee to a person at the counter. The application you work near (a till, an accounting system, a clinic\'s billing screen) records it in its own database. go-eta is not involved yet.'],
+  ['2. It becomes a document', 'The application hands the facts to go-eta: who sold, who bought, which items, what price, which taxes. go-eta checks them all, computes every amount and returns a document. Problems come back as one list, not one at a time. Business to business this is an e-invoice. Shop to person it is an e-receipt.'],
+  ['3. It gets an identity', 'An invoice is signed with the company\'s digital seal, so nobody can change it unnoticed. A receipt is not signed: a fingerprint of its own content becomes its name, and it also carries the name of the receipt before it.'],
+  ['4. It is sent', 'The exact bytes are stored first, then sent to ETA over the internet. Networks fail. If the answer gets lost, the queue asks ETA whether the document arrived before sending it again, so one sale is not reported twice.'],
+  ['5. ETA answers, later', 'Taking a document is not approving it. ETA answers "received" at once and decides later: valid or invalid. A valid invoice can still be cancelled by the seller or rejected by the buyer. The application keeps asking until the answer is settled.'],
+];
+const LINES = {
+  core: ['Money, text form and the connection to ETA. Everything else stands on these.', [['amount.go', 'money without floating point'], ['serialize.go', 'the canonical text of a document'], ['errors.go', 'how problems are described'], ['client.go', 'login, requests, pacing']], 'money'],
+  invoice: ['Business to business: build, sign, send.', [['invoice/document.go', 'the shape of an invoice'], ['invoice/build.go', 'facts in, checked document out'], ['invoice/sign.go', 'seal it'], ['cades/cades.go', 'the signature format'], ['signer/signer.go', 'where the private key lives']], 'invoice-journey'],
+  receipt: ['Shop to person: build, identify, send.', [['receipt/document.go', 'the shape of a receipt'], ['receipt/build.go', 'facts in, receipt out'], ['receipt/uuid.go', 'identity and QR text'], ['internal/taxcalc/taxcalc.go', 'the tax arithmetic, shared with invoices']], 'receipts'],
+  queue: ['Sending that survives failures.', [['queue/queue.go', 'the contract: what a row and a store are'], ['queue/runner.go', 'one pass: send, then ask']], 'queue'],
+  ref: ['Things you look up rather than compute.', [['codes/codes.go', 'item codes registered with ETA'], ['codes/lists/lists.go', 'the static code lists'], ['doctypes/doctypes.go', 'document types and time limits'], ['taxrules/taxrules.go', 'dated VAT codings'], ['messages/messages.go', 'error texts in Arabic and English']], 'architecture'],
+  tools: ['For tests and for setting an application up.', [['etatest/fake.go', 'a fake ETA'], ['cmd/eta-init/main.go', 'writes the on/off seam into an application'], ['go.mod', 'the module\'s name and dependencies']], 'testing'],
+};
+function init() {
+  let at = 0;
+  const stops = $$('[data-st]'), story = $('.story');
+  const show = n => {
+    at = (n + STORY.length) % STORY.length;
+    stops.forEach((g, i) => g.classList.toggle('on', i === at));
+    story.innerHTML = `<div><h3>${STORY[at][0]}</h3><p>${STORY[at][1]}</p></div>`;
+  };
+  stops.forEach((g, i) => on(g, 'click', () => show(i)));
+  $$('[data-go]').forEach(b => on(b, 'click', () => show(at + Number(b.dataset.go))));
+  show(0);
+  const tabs = $$('[data-l]'), box = $('.stations');
+  const line = b => {
+    press(tabs, b);
+    const k = b.dataset.l, [what, files, chapter] = LINES[k];
+    box.innerHTML = `<p>${what} <a href="#/learn/${chapter}">Read the chapter</a>.</p><ol data-line="${k}">` +
+      files.map(([f, d]) => `<li><a class="src" href="#/read/${f}?L=1">${f}</a><br><span class="note">${d}</span></li>`).join('') + '</ol>';
+  };
+  tabs.forEach(b => on(b, 'click', () => line(b)));
+  line(tabs[0]);
+}
+})();
+</script>

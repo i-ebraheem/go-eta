@@ -1,0 +1,196 @@
+{
+ "path": "README.md",
+ "title": "The front door",
+ "summary": "The first page a user of the library reads: what it does, how to use it for invoices and receipts, how the queue works, what is still unconfirmed and where the limits are. These notes add the background a newcomer needs; come back to it after you have seen the code.",
+ "before": [
+  "**ETA** is the Egyptian Tax Authority, which receives electronic tax documents.",
+  "**B2B** means business to business (an e-invoice); **B2C** means business to consumer (an e-receipt).",
+  "An **SDK** here is ETA's developer documentation and sample files."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 15,
+   "title": "What this is",
+   "note": "The library offers building blocks for e-invoices (version 1.0) and e-receipts (version 1.2). Read the **status** line twice: it has been tested with fake servers running inside the tests and with SDK samples, and never against ETA itself.\n\nIt also says what it does **not** do: it owns no database tables, reads no settings and starts no background work. Your application stays in charge. `go get` adds it to your project.\n\nThe **New to the code?** line points to this guide.",
+   "watch": "**CAdES-BES** is the signature standard used on invoices; **EGS** codes are Egypt's product codes that sellers register themselves."
+  },
+  {
+   "from": 16,
+   "to": 34,
+   "title": "Map of the packages",
+   "note": "Your reading map for the repository. A **package** is a folder of Go code. `eta` is the shared core; `invoice` and `receipt` are the two document families; `queue` delivers them reliably; `signer` and `cades` sign; the rest are reference data and tools.",
+   "why": "The last line is a guarantee: a receipt-only application does not carry signing code. `deps_test.go` checks it."
+  },
+  {
+   "from": 35,
+   "to": 61,
+   "title": "Invoice quick start: build",
+   "note": "Create a client for preproduction with credentials from environment variables, then describe an invoice: who issues it, who receives it and what was sold. `Build` checks it and computes the taxes. `T1` is a tax type code and `V009` a subtype.",
+   "watch": "The HTML comment on line 37 tells `readme_test.go` which real example this block must match.",
+   "lines": {
+    "49": "A minute in the past, so the issue time is not in the future.",
+    "60": "All problems are reported together."
+   }
+  },
+  {
+   "from": 62,
+   "to": 79,
+   "title": "Invoice quick start: sign and submit",
+   "note": "Open the signing certificate (here a `.pfx` file), sign, and submit. **Signing** attaches proof that the document came from the key holder and was not altered.",
+   "why": "`signed.Body` must be stored and sent exactly as it is, because the signature covers that content.",
+   "lines": {
+    "77": "A submission has an ID, and each document in it may be refused separately."
+   }
+  },
+  {
+   "from": 80,
+   "to": 85,
+   "title": "Taxes, people and exports",
+   "note": "Some taxes are computed from rates, others you declare as fixed amounts. Figures your accounts have already rounded can be passed in. A **discount** before tax and one after tax behave differently. A buyer who is a person needs ID and name from 25,000 EGP upward. Exports are separate document types with extra required fields."
+  },
+  {
+   "from": 86,
+   "to": 91,
+   "title": "Signing and PIN safety",
+   "note": "Only the signer's own certificate is put in the signature. A **USB token** is a small device that holds the private key and locks itself after a few wrong PINs.",
+   "watch": "Read the bold warning carefully. After a PIN error the signer refuses to try again; do not work around it, or each restart burns one of your remaining attempts."
+  },
+  {
+   "from": 92,
+   "to": 122,
+   "title": "Receipt quick start: build",
+   "note": "A receipt is not signed. Its **uuid** (unique identifier) is computed from its content. The client here logs in as a point of sale, and the receipt names the previous receipt of the same till, forming a chain.",
+   "lines": {
+    "109": "Empty here; in a real shop it is the last receipt's uuid.",
+    "116": "`TaxInclusive`: the unit price already contains the tax."
+   }
+  },
+  {
+   "from": 123,
+   "to": 138,
+   "title": "Receipt quick start: store and send",
+   "note": "Store the exact body and uuid with the sale, print the **QR** code text (a link the buyer can scan), then submit. Below the code: keep the chain consistent in one database **transaction** (a group of changes that happen together or not at all), how insured sales work, the buyer ID limit and why it is uncertain (25,000 against 150,000 EGP), and batch upload by hand.",
+   "watch": "Never put patient or diagnosis details in any field; this is medical privacy."
+  },
+  {
+   "from": 139,
+   "to": 148,
+   "title": "Client options",
+   "note": "A short index of the extras implemented in `client.go`: message language, test root certificates, watching traffic, ETA's reference ID and the clock difference."
+  },
+  {
+   "from": 149,
+   "to": 152,
+   "title": "Tax rules and messages",
+   "note": "`taxrules` answers which tax coding applies to a class of goods on a given date, because rates change over time. `messages` turns error codes into Arabic or English for users."
+  },
+  {
+   "from": 153,
+   "to": 165,
+   "title": "Why there is a queue",
+   "note": "If you send a document and the answer is lost, you do not know whether ETA has it. The **queue** writes down each attempt before sending, looks the document up before sending again, and resends the same bytes. You decide when it runs.\n\nA row moves from `pending` to `submitted` and then to a final state.",
+   "why": "Sending twice could create two legal documents. **Re-marshalling** (encoding the data again) could change bytes and break a signature or uuid.",
+   "watch": "Line 162 explains which errors to wrap in `queue.Hold`: problems that affect every row, such as a wrong PIN."
+  },
+  {
+   "from": 166,
+   "to": 181,
+   "title": "What your storage must do",
+   "note": "The queue has no database of its own. You provide `Due` (what to send), `ToPoll` (what to check on) and `Save` (write the outcome). `ToPoll` must give every row a turn: skip rows not yet due and take the one saved longest ago first. A **blob** column stores raw bytes; an **ORM** is a library that maps objects to tables and can silently skip zero values.",
+   "watch": "Without a `queue.Claimer`, run only one runner over the same rows."
+  },
+  {
+   "from": 182,
+   "to": 205,
+   "title": "Example store: table and helpers",
+   "note": "A real example copied from `queue/example_test.go`, using Go's `database/sql`. The comment shows the table. Times are stored as milliseconds, with 0 meaning no time."
+  },
+  {
+   "from": 206,
+   "to": 227,
+   "title": "Example store: reading rows",
+   "note": "One helper runs a query and turns each result row into a `queue.Item`.",
+   "why": "`defer rows.Close()` finishes the statement before the method returns, which matters with a single database connection."
+  },
+  {
+   "from": 228,
+   "to": 247,
+   "title": "Example store: Due and ToPoll",
+   "note": "`Due` returns pending rows oldest first. `ToPoll` returns submitted rows plus valid ones that are recent or have an open cancellation or rejection, skipping rows not yet due and ordering by the last save."
+  },
+  {
+   "from": 248,
+   "to": 270,
+   "title": "Example store: Claim and Release",
+   "note": "A **claim** is a temporary reservation of a row, like putting your name on a task so a colleague does not also do it. A single `UPDATE` statement makes taking it **atomic** (no one can slip in halfway).",
+   "watch": "Claim times are compared, so all processes must share one clock."
+  },
+  {
+   "from": 271,
+   "to": 309,
+   "title": "Example store: Save",
+   "note": "Writes the outcome, keeping stored values where the update has nothing new. With an owner it writes only while the claim is still yours; if no row changes, it reports `queue.ErrClaimLost`.",
+   "why": "Otherwise a slow process whose claim expired could overwrite the newer result of another one."
+  },
+  {
+   "from": 310,
+   "to": 323,
+   "title": "Several processes",
+   "note": "The contract for sharing a queue between processes: how claims behave, how long they last (10 minutes by default), why a failed pass leaves its claim to run out, and when a row may safely be removed from the queue.",
+   "watch": "A row with `Attempts` above zero may already be at ETA. Do not delete it."
+  },
+  {
+   "from": 324,
+   "to": 331,
+   "title": "One document now, resend or rebuild",
+   "note": "`Submit` and `Refresh` act on chosen rows immediately. Normally a stored body is resent unchanged; `RebuildUnsent` lets a row that was never accepted be built again with current settings."
+  },
+  {
+   "from": 332,
+   "to": 344,
+   "title": "Cancellation and rejection",
+   "note": "The issuer may ask to cancel, the receiver may reject, and the other side has time to object. The status changes to `cancelled` or `rejected` only when the request is **final**; until then it stays `valid`."
+  },
+  {
+   "from": 345,
+   "to": 357,
+   "title": "Making ETA optional",
+   "note": "Three switches, at three moments: whether the code is generated into your project (`eta-init`), whether it is compiled in (the `noeta` **build tag**, a label that includes or excludes files when building), and whether it is turned on for a customer while running.",
+   "watch": "Keep database columns outside the build tag, so one database works with both kinds of build."
+  },
+  {
+   "from": 358,
+   "to": 381,
+   "title": "What is unconfirmed",
+   "note": "The most important section for a newcomer. ETA's documents leave points unclear, and only trials against ETA can settle them. The table lists those you can flip through `receipt.Quirks`; the list below has those with no switch, above all the receipt uuid method, whose SDK sample could not be reproduced.",
+   "why": "Quirks mean a wrong guess can be corrected by your settings without waiting for a new release."
+  },
+  {
+   "from": 382,
+   "to": 390,
+   "title": "Moving from other money types",
+   "note": "How to convert from a decimal library or from `float64` into `Amount`, and the warning that arithmetic reports no errors, so you check `Valid`."
+  },
+  {
+   "from": 391,
+   "to": 401,
+   "title": "Limitations",
+   "note": "Known gaps and rare failure cases, stated openly. Among them: some rates are never computed, time windows are yours to enforce, and the Windows certificate store signer has only been compiled, not run."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "An answer to a submission is lost. According to the README, what does the queue do before sending again?",
+   "options": [
+    "Builds a new document",
+    "Looks the document up",
+    "Deletes the row",
+    "Signs it a second time"
+   ],
+   "answer": 1,
+   "why": "It records the attempt first and looks up before any resend, then resends the stored bytes."
+  }
+ ],
+ "try": "Confirm the three code samples still match the real examples: `go test -run TestReadmeSnippets -v .`"
+}

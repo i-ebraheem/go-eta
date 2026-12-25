@@ -1,0 +1,141 @@
+<!-- {"id":"eta-world","title":"The world of ETA","minutes":10,"line":"core"} -->
+<section class="chapter" id="ch-eta-world" data-line="core">
+<h1>The world of ETA</h1>
+<p class="lede">You need about a dozen words from the tax world before the code makes sense. Here they are, in the order you will trip over them.</p>
+
+<h2>The authority and its two systems</h2>
+<p><button type="button" class="term" data-term="eta">ETA</button>, the Egyptian Tax Authority, runs online services that businesses must report sales to. There are two kinds of report, and they differ more than their names suggest. Flip between them.</p>
+<figure class="diagram">
+<div class="row" role="group" aria-label="Document kind">
+  <button type="button" class="btn ghost small" data-k="invoice" aria-pressed="true">e-invoice</button>
+  <button type="button" class="btn ghost small" data-k="receipt" aria-pressed="false">e-receipt</button>
+</div>
+<svg viewBox="0 0 340 168" role="img" aria-labelledby="eta-world-pic">
+  <title id="eta-world-pic">Who sends the document, what protects it, and who receives it</title>
+  <path class="wire" d="M62 56H278" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <circle class="end" cx="52" cy="56" r="26"/><circle class="end" cx="288" cy="56" r="26"/>
+  <circle class="mid" cx="170" cy="56" r="17"/>
+  <text x="52" y="103" text-anchor="middle" data-f="from"></text>
+  <text x="170" y="34" text-anchor="middle" data-f="guard"></text>
+  <text x="288" y="103" text-anchor="middle" data-f="to"></text>
+  <path d="M170 74V128" stroke="var(--l-core)" stroke-width="6" stroke-dasharray="1 10" stroke-linecap="round"/>
+  <rect x="120" y="130" width="100" height="34" rx="17" fill="var(--surface)" stroke="var(--ink)" stroke-width="2"/>
+  <text x="170" y="152" text-anchor="middle" font-weight="800">ETA</text>
+</svg>
+<div class="facts" aria-live="polite"></div>
+</figure>
+<table class="plain">
+<tr><th></th><th>e-invoice</th><th>e-receipt</th></tr>
+<tr><th>Who to whom</th><td>business to business, and exports</td><td>shop to consumer</td></tr>
+<tr><th>Document version</th><td>1.0 (0.9 is unsigned)</td><td>1.2</td></tr>
+<tr><th>Signed</th><td>yes, with a digital seal</td><td>no</td></tr>
+<tr><th>Identity</th><td>ETA assigns it when it accepts</td><td>you compute it before sending</td></tr>
+<tr><th>Code</th><td><a class="src" href="#/read/invoice/document.go?L=17">document.go:17</a></td><td><a class="src" href="#/read/receipt/document.go?L=85">document.go:85</a></td></tr>
+</table>
+
+<h2>Who signs what</h2>
+<p>A <b>digital signature</b> is a number only the holder of a secret key could have produced for this exact content. For an invoice, the key belongs to the <em>issuer</em>, the business that sells. It sits in a file or on a small USB device. A <button type="button" class="term" data-term="certificate">certificate</button> travels with the signature and says whose key it was. The buyer signs nothing here. ETA checks the signature. A receipt carries no signature at all; go-eta sends an empty <code>signatures</code> list with a receipt batch (<a class="src" href="#/read/receipt/api.go?L=22">receipt/api.go:22</a>).</p>
+
+<h2>The names you will see in fields</h2>
+<dl class="kv">
+<dt><button type="button" class="term" data-term="rin">RIN</button></dt><dd>Registration Identification Number: the taxpayer's number at ETA. A receipt seller's RIN must be 9 digits (<a class="src" href="#/read/receipt/build.go?L=316">receipt/build.go:316</a>).</dd>
+<dt>National ID</dt><dd>14 digits, for a person who buys.</dd>
+<dt><button type="button" class="term" data-term="gs1">GS1</button></dt><dd>the international barcode system. A product with a barcode can be named by it.</dd>
+<dt><button type="button" class="term" data-term="egs">EGS</button></dt><dd>Egypt's own item codes, for things without a barcode. They look like <code>EG-113317713-SH1</code>: country, the seller's number, the seller's own code. They are registered with ETA first (the <code>codes</code> package does that).</dd>
+<dt>Activity code</dt><dd>a number for what the business does, sent with every document.</dd>
+<dt>Tax types</dt><dd>T1 to T20. T1 is <button type="button" class="term" data-term="vat">VAT</button> (value added tax), T2 and T3 are table taxes, T4 is withholding tax, which is taken <em>off</em> the total. The rest are fees. Names are in <a class="src" href="#/read/codes/lists/data/TaxTypes.json?L=1">codes/lists/data/TaxTypes.json</a>.</dd>
+<dt>POS</dt><dd>point of sale: one till or device. Each has its own receipt chain.</dd>
+</dl>
+
+<h2>Two environments, two platforms</h2>
+<p>ETA offers a practice system, <b><button type="button" class="term" data-term="preprod">preprod</button></b> (pre-production), and the real one, <b>production</b>. Same shape, different addresses, different credentials. A document sent to preprod has no tax effect; one sent to production does.</p>
+<div class="grid2">
+  <div class="panel plat" style="--p:var(--l-tools)"><h3>preprod</h3><p class="out">id.preprod.eta.gov.eg<br>api.preprod.invoicing.eta.gov.eg<br>preprod.invoicing.eta.gov.eg</p><p class="note">login, API, public viewer</p></div>
+  <div class="panel plat" style="--p:var(--l-invoice)"><h3>production</h3><p class="out">id.eta.gov.eg<br>api.invoicing.eta.gov.eg<br>invoicing.eta.gov.eg</p><p class="note">login, API, public viewer</p></div>
+</div>
+<p>The addresses are written in <a class="src" href="#/read/client.go?L=41">client.go:41</a>. There is no default: an unknown or empty environment name is an error (<a class="src" href="#/read/client.go?L=177">client.go:177</a>).</p>
+
+<h2>What happens after you press send</h2>
+<p>Submission is like posting a form at a counter. The clerk stamps "received" at once. Whether it is correct is decided afterwards. So a document moves through states, and you have to come back and ask.</p>
+<figure class="diagram">
+<ol class="stepper after" data-line="core">
+<li><b>Received.</b> ETA answers with a list of accepted and refused documents. An accepted one gets a <button type="button" class="term" data-term="uuid">UUID</button> (a long unique identifier) and is <code>submitted</code>.</li>
+<li><b>Checked.</b> Later the status turns <code>valid</code> or <code>invalid</code>, with the failed checks listed.</li>
+<li><b>Changed by a party.</b> For a valid invoice the issuer may ask to <b>cancel</b> it, or the receiver to <b>reject</b> it. The other side has a window to decline.</li>
+<li><b>Final.</b> Only when a request takes effect does go-eta call the row <code>cancelled</code> or <code>rejected</code>.</li>
+</ol>
+</figure>
+<p>There are also clocks. A receipt is to be submitted within 24 hours of issue (<a class="src" href="#/read/receipt/document.go?L=26">receipt/document.go:26</a>). go-eta states that limit but does not enforce it: watching it is the application's job.</p>
+<div class="callout"><p>Next: <a href="#/learn/go-primer">Just enough Go</a>, or if you write Go already, skip to <a href="#/learn/architecture">the package map</a>.</p></div>
+</section>
+<style>
+#ch-eta-world a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-eta-world figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-eta-world figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-eta-world figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-eta-world .diagram svg{width:100%;overflow:visible}
+#ch-eta-world .diagram svg text{fill:var(--ink)}
+#ch-eta-world .diagram svg .dim{fill:var(--ink-2)}
+#ch-eta-world .diagram svg .mono{font-family:var(--font-mono)}
+#ch-eta-world .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-eta-world .row.tight{margin:0}
+#ch-eta-world .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-eta-world .note{font-size:.9rem;color:var(--ink-2)}
+#ch-eta-world .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-eta-world details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-eta-world summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-eta-world details[open]>summary{margin-bottom:10px}
+
+#ch-eta-world .diagram svg text{font-size:13px}
+#ch-eta-world svg .wire{stroke:var(--line)}
+#ch-eta-world svg .end{fill:var(--surface);stroke:var(--line);stroke-width:6}
+#ch-eta-world svg .mid{fill:var(--line);stroke:var(--surface);stroke-width:4}
+#ch-eta-world .facts{margin-top:10px}
+#ch-eta-world .facts p{margin:0 0 6px}
+#ch-eta-world .diagram[data-kind=invoice]{--line:var(--l-invoice)}
+#ch-eta-world .diagram[data-kind=receipt]{--line:var(--l-receipt)}
+#ch-eta-world .plat{border-top:8px solid var(--p)}
+#ch-eta-world table.plain th:first-child{min-width:7em}
+#ch-eta-world ol.after{margin:0}
+</style>
+<script>
+(()=>{
+const ID = 'eta-world';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+const KINDS = {
+  invoice: { from: 'Seller', guard: 'digital seal', to: 'Buyer', facts: ['The seller builds the invoice, signs it and submits it. The buyer can see it at ETA and may reject it.', 'Changing one character after signing breaks the signature.'] },
+  receipt: { from: 'Till', guard: 'uuid chain', to: 'Customer', facts: ['The till builds the receipt, computes its UUID, prints it with a QR code and submits it, possibly later.', 'No key is needed. The identity is computed from the content.'] },
+};
+function init() {
+  const tabs = $$('[data-k]'), fig = tabs[0].closest('figure');
+  const show = b => {
+    press(tabs, b);
+    const k = KINDS[b.dataset.k];
+    fig.dataset.kind = b.dataset.k;
+    $$('[data-f]').forEach(t => t.textContent = k[t.dataset.f]);
+    $('.facts').innerHTML = k.facts.map(f => `<p>${f}</p>`).join('');
+  };
+  tabs.forEach(b => on(b, 'click', () => show(b)));
+  show(tabs[0]);
+}
+})();
+</script>

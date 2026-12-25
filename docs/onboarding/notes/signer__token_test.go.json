@@ -1,0 +1,73 @@
+{
+  "path": "signer/token_test.go",
+  "title": "Proving no PIN is wasted",
+  "summary": "Replaces the hardware token with a fake that counts how often it is touched, then throws every kind of failure at `tokenSigner`, from 20 callers at once, to show that a PIN is never tried twice after a risky failure.",
+  "before": [
+    "A **fake** is a stand-in written for tests that behaves as the test needs and records what happened.",
+    "A **goroutine** is Go's lightweight thread; many can run at once."
+  ],
+  "segments": [
+    {
+      "from": 1,
+      "to": 24,
+      "title": "A token that keeps count",
+      "note": "`countingKey` satisfies the `tokenKey` interface: it returns whatever error the test sets, and counts PIN attempts, signatures and closing.",
+      "go": "This test is in package `signer` itself (not `signer_test`), so it can reach private types such as `tokenSigner`."
+    },
+    {
+      "from": 25,
+      "to": 50,
+      "title": "The table of failures",
+      "note": "Each row: a name, the configured PIN (empty means a human types it into a dialog), the error the token raises, which named error we expect, and whether the signer should **latch** (refuse all later use).\n\nRead it as the rule book: wrong or blocked PIN latches; unknown failures after a supplied PIN count as `ErrPIN`; a missing card or a cancel does not latch; without a PIN, an unknown failure is left as it is.",
+      "go": "`[]struct{...}{ {...}, {...} }` is a list of an unnamed struct type written inline: the usual table in Go tests."
+    },
+    {
+      "from": 51,
+      "to": 63,
+      "title": "Fail at either step",
+      "note": "Each failure is tried twice: once while setting the PIN, once while signing. Without a PIN there is no setting step, so that half is skipped."
+    },
+    {
+      "from": 64,
+      "to": 76,
+      "title": "Twenty callers at once",
+      "note": "Twenty goroutines all ask to sign at the same moment. Every one must receive an error that still contains the original cause and matches exactly the expected named error and none of the others.",
+      "go": "`for range 20` repeats 20 times. `wg.Go(f)` starts `f` in a new goroutine and the **WaitGroup** remembers it so we can wait for all of them.",
+      "why": "Concurrency is the dangerous case: without the lock, several of them could each try the wrong PIN."
+    },
+    {
+      "from": 77,
+      "to": 97,
+      "title": "Count the damage",
+      "note": "After all finish, count how often the token was touched at the failing step. A latching failure must have touched it **once**. A non-latching failure lets all 20 try. If setting the PIN failed, nothing may have been signed.",
+      "go": "`wg.Wait()` blocks until every started goroutine has returned."
+    },
+    {
+      "from": 98,
+      "to": 114,
+      "title": "Caller mistakes must not cost a PIN",
+      "note": "A cancelled context, a digest of the wrong length, and an unsupported hash (MD5): each must fail, must not be labelled `ErrPIN`, and must leave the PIN untried.",
+      "go": "`context.WithCancel` returns a context and a function that cancels it; calling it at once gives an already-cancelled context."
+    },
+    {
+      "from": 115,
+      "to": 128,
+      "title": "Success, then Close",
+      "note": "Two good signatures set the PIN only once. Then `Close` is called twice (harmless), and signing afterwards must fail while the key reports it was closed."
+    }
+  ],
+  "quiz": [
+    {
+      "q": "The token reports a wrong PIN and 20 goroutines ask to sign at once. How many reach the token?",
+      "options": [
+        "20",
+        "1",
+        "3",
+        "0"
+      ],
+      "answer": 1,
+      "why": "The mutex lets one in, it fails and latches, and the rest get the stored error."
+    }
+  ],
+  "try": "See that caller mistakes never touch the PIN: `go test ./signer -run TestTokenSignerCallerMistakes -v`"
+}

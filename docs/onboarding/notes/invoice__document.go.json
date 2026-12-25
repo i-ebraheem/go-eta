@@ -1,0 +1,194 @@
+{
+ "path": "invoice/document.go",
+ "title": "The shape of an invoice",
+ "summary": "The Go types that mirror ETA's invoice, credit note and debit note JSON, version 1.0, plus the one function that turns a document into bytes. `build.go` fills these types in, `sign.go` signs the bytes and `api.go` sends them.",
+ "before": [
+  "JSON is a text format of named values, such as `{\"internalID\":\"INV-1\"}`.",
+  "A **credit note** lowers what a buyer owes on an earlier invoice, and a **debit note** raises it.",
+  "`eta.Amount` is the module's exact decimal number for money, with 5 digits after the point."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 11,
+   "title": "What package invoice is",
+   "note": "The comment above `package` is the package's description. It says what you can do here (build, sign, submit) and how far it has been tested: fakes and official SDK samples, never the real ETA. The SDK is ETA's developer documentation and sample code.",
+   "go": "A comment directly above `package invoice` becomes the package documentation that `go doc` shows."
+  },
+  {
+   "from": 12,
+   "to": 22,
+   "title": "Document: who, what, when",
+   "note": "`Document` is the whole invoice. It starts with the two parties (**issuer** is the seller, **receiver** the buyer), the type and version, and the issue time.",
+   "why": "The field names follow ETA's samples. The order of the fields here is the order they appear in the JSON, and that order is part of what gets signed.",
+   "go": "The backquoted **tag** after each field names its JSON key. Without it the Go name would be used, with its capital letter.",
+   "lines": {
+    "20": "One of the `Type...` constants below.",
+    "22": "Text, not a time value: it is stored exactly as it will be sent."
+   }
+  },
+  {
+   "from": 23,
+   "to": 31,
+   "title": "Document: references and lines",
+   "note": "The delivery date, the seller's business activity code, your own invoice number, optional order references, payment and delivery blocks, the documents a note refers to, and then the lines.",
+   "go": "`omitempty` leaves the key out of the JSON when the value is empty. `*Payment` is a pointer: `nil` means there is no payment block at all.",
+   "lines": {
+    "25": "Your number for the document. `transport.go` matches ETA's answers by it.",
+    "30": "Used by credit and debit notes.",
+    "31": "A **line** is one product or service on the invoice."
+   }
+  },
+  {
+   "from": 32,
+   "to": 40,
+   "title": "Document: totals and signatures",
+   "note": "The sums over all lines, then any extra discount on the whole document, and finally the signatures. A **signature** is a cryptographic proof that the issuer approved these exact contents.",
+   "watch": "The amounts have no `omitempty`, so a zero total is written as `0`. `signatures` does have it, so an unsigned document has no such key.",
+   "lines": {
+    "35": "One entry per tax type, such as all the VAT together.",
+    "38": "Sum of the per-line discounts applied after tax."
+   }
+  },
+  {
+   "from": 41,
+   "to": 48,
+   "title": "Party",
+   "note": "A seller or buyer: address, a `type` letter (`B` business, `P` person, `F` foreigner), an ID and a name. ID and name are optional in the JSON because a person buying a small amount may be left unnamed."
+  },
+  {
+   "from": 49,
+   "to": 57,
+   "title": "Address: the required part",
+   "note": "`BranchID` says which of the seller's branches issued the document; `Build` clears it for the receiver. Country, governorate, city, street and building number are always written.",
+   "watch": "`governate` is spelled that way in the JSON key. Changing it to the English spelling would send a key ETA does not know."
+  },
+  {
+   "from": 58,
+   "to": 63,
+   "title": "Address: the extras",
+   "note": "Postal code, floor, room, landmark and free text are written only when filled."
+  },
+  {
+   "from": 64,
+   "to": 73,
+   "title": "Payment",
+   "note": "How the buyer should pay: bank details and terms. IBAN is the international format of a bank account number, and the SWIFT code identifies a bank."
+  },
+  {
+   "from": 74,
+   "to": 85,
+   "title": "Delivery",
+   "note": "How the goods travel: ports, packaging, weights and origin. All optional.",
+   "go": "The weights are `*eta.Amount`, a pointer, so \"not given\" (`nil`) differs from \"zero kilograms\"."
+  },
+  {
+   "from": 86,
+   "to": 95,
+   "title": "Line: what was sold",
+   "note": "The description, the item's coding system and code (GS1 is the international barcode system, EGS the Egyptian one), the unit, and the quantity. Exports also carry a weight."
+  },
+  {
+   "from": 96,
+   "to": 106,
+   "title": "Line: the money",
+   "note": "`salesTotal` is quantity times price before discount. `netTotal` is after discount. `total` is the final line amount with taxes. **Value difference** adjusts the base on which some taxes are computed, **taxable fees** are charges that are themselves taxed, and **items discount** is taken off after tax. `build.go` shows how each is computed.",
+   "lines": {
+    "104": "Pointer: left out when the line has no discount.",
+    "105": "The taxes on this line."
+   }
+  },
+  {
+   "from": 107,
+   "to": 115,
+   "title": "Unit price",
+   "note": "The unit price is always given in Egyptian pounds (`amountEGP`). For a sale in another currency the original price and the exchange rate are added.",
+   "lines": {
+    "113": "Price in the foreign currency.",
+    "114": "Pounds per one unit of that currency."
+   }
+  },
+  {
+   "from": 116,
+   "to": 121,
+   "title": "Line discount",
+   "note": "A discount stores both its percentage and its amount."
+  },
+  {
+   "from": 122,
+   "to": 129,
+   "title": "One tax on a line",
+   "note": "`taxType` is a code from T1 to T20, `subType` narrows it, `rate` is a percentage and `amount` is the money. T1 is VAT, the value added tax."
+  },
+  {
+   "from": 130,
+   "to": 141,
+   "title": "Tax totals and signatures",
+   "note": "`TaxTotal` adds up one tax type across all lines. `Signature` holds who signed (`I` issuer, `S` service provider) and the signature itself in the CAdES-BES format, a standard for signatures that `cades` builds."
+  },
+  {
+   "from": 142,
+   "to": 152,
+   "title": "Document types",
+   "note": "Named constants for the six document types, so your code never types the letters by hand.",
+   "watch": "Domestic types are capitals (`I`), export types lowercase (`ei`).",
+   "go": "`const ( ... )` groups several constants in one block."
+  },
+  {
+   "from": 153,
+   "to": 159,
+   "title": "Versions",
+   "note": "Version 0.9 is the unsigned form for pre-production, ETA's test environment.",
+   "watch": "The comment warns that nothing here stops you from using 0.9 in production."
+  },
+  {
+   "from": 160,
+   "to": 171,
+   "title": "Marshal: document to bytes",
+   "note": "**Marshalling** means turning a Go value into JSON bytes. Go's default also rewrites `<`, `>` and `&` as escape codes; this turns that off. The encoder adds a newline at the end, which is cut off.",
+   "why": "The bytes produced here are what gets hashed, stored and sent. Keep them as they are: encoding a stored body again could give different bytes.",
+   "go": "`bytes.Buffer` is a growable chunk of memory you can write into. `json.NewEncoder` writes JSON into it.",
+   "lines": {
+    "166": "So `& <fittings>` stays readable and unchanged.",
+    "167": "`err :=` inside `if` limits `err` to that statement.",
+    "170": "Removes only the final newline added by `Encode`."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why should you store the bytes from `Marshal` and not rebuild them from the `Document` later?",
+   "options": [
+    "Because `Document` cannot be marshalled twice",
+    "Because JSON files are smaller than Go structs",
+    "Because what you sign, store and send must be the same bytes",
+    "Because ETA numbers each marshal call"
+   ],
+   "answer": 2,
+   "why": "The comment on `Marshal` says it: never re-marshal a stored body."
+  },
+  {
+   "q": "Why is `GrossWeight` a `*eta.Amount` and `Quantity` a plain `eta.Amount`?",
+   "options": [
+    "A nil pointer can mean the weight was not given, while every line has a quantity",
+    "Pointers make the JSON shorter",
+    "Weights can be negative and quantities cannot",
+    "Plain amounts cannot hold decimals"
+   ],
+   "answer": 0,
+   "why": "An optional value needs a way to say \"nothing\" that is different from zero."
+  },
+  {
+   "q": "Which would be in the JSON of an unsigned document with no extra discount?",
+   "options": [
+    "A `signatures` key with an empty list, and no `extraDiscountAmount`",
+    "`extraDiscountAmount` as `0`, and no `signatures` key",
+    "Neither key",
+    "Both keys set to `null`"
+   ],
+   "answer": 1,
+   "why": "`signatures` has `omitempty`; the total amounts do not."
+  }
+ ],
+ "try": "Print the type and its comments from the terminal: `go doc ./invoice Document`."
+}

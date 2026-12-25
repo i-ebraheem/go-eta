@@ -1,0 +1,160 @@
+{
+ "path": "messages/messages.go",
+ "title": "Error codes in Arabic and English",
+ "summary": "Every problem in go-eta carries a short stable code such as `required`. This package turns a code into a sentence a shop user can act on, in Arabic or English. This file holds the two public functions and the module's own codes; `signature.go` holds the codes about electronic signatures.",
+ "before": [
+  "An `eta.FieldError` has a `Field`, a `Code`, an English `Message` and sometimes ETA's own `MessageAr`."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 8,
+   "title": "Purpose",
+   "note": "Text for the codes of this module and for **ITIDA**'s signature validation codes (ITIDA is the Egyptian agency whose codes describe what is wrong with a digital signature). The texts do not mention which field is wrong, so show `FieldError.Field` next to them when that helps."
+  },
+  {
+   "from": 9,
+   "to": 10,
+   "title": "A pair of sentences",
+   "note": "`text` holds the Arabic and the English version together, so one cannot be added without the other being visible next to it.",
+   "go": "`struct{ ar, en string }` declares two fields of one type on one line. The lower case name keeps it private."
+  },
+  {
+   "from": 11,
+   "to": 22,
+   "title": "Arabic",
+   "note": "The order of preference: ETA's own Arabic text if it sent one, then our text for the code, then the original message. It never returns nothing when there is a message.",
+   "go": "`if t, ok := lookup(e); ok` declares both variables for this `if` only.",
+   "lines": {
+    "14": "ETA's wording is about the exact case, so it wins.",
+    "20": "Unknown code: better English than silence."
+   }
+  },
+  {
+   "from": 23,
+   "to": 30,
+   "title": "English",
+   "note": "Our English text, or the original message. There is no ETA override here because `MessageAr` is Arabic only."
+  },
+  {
+   "from": 31,
+   "to": 43,
+   "title": "lookup and the two meanings of duplicate",
+   "note": "`duplicate` is used for two different things. With a field, it means an entry of the document is repeated. Without one, it is the queue saying ETA already received this submission. Otherwise it tries the module codes, then the signature codes.",
+   "why": "Telling a user to delete a repeated entry when ETA simply already has the document would lead to wrong actions.",
+   "lines": {
+    "35": "An empty `Field` marks the queue's kind.",
+    "41": "Last resort; returns false for unknown codes."
+   }
+  },
+  {
+   "from": 44,
+   "to": 48,
+   "title": "The duplicate submission text",
+   "note": "The Arabic says: the Tax Authority already received this submission; it will be tried again later and there is no need to issue the document again."
+  },
+  {
+   "from": 49,
+   "to": 58,
+   "title": "own: required and invalid",
+   "note": "A big `switch` from code to text. `required`: a needed value is missing, fill it in and try again. `invalid`: the entered value is wrong, check and correct it.",
+   "why": "The codes are written as literal strings instead of using the constants of the other packages, so importing `messages` does not link those packages into your program. A test makes sure none is forgotten.",
+   "go": "`switch code { case \"x\": ... }` compares one value against many."
+  },
+  {
+   "from": 59,
+   "to": 71,
+   "title": "Number problems and unsupported cases",
+   "note": "In order: must be greater than zero; must not be negative; outside the allowed limits (number too big or small, or text too long); too large to compute (check quantities and prices); a case the program does not support (enter it differently or ask the software supplier).",
+   "go": "`return text{...}, true` gives two results: the text and \"found\"."
+  },
+  {
+   "from": 72,
+   "to": 82,
+   "title": "Not allowed, repeated, mismatch, buyer is seller",
+   "note": "`not_allowed`: remove this value. `duplicate`: this entry is repeated, remove the repeat. `booked_mismatch`: the amount in your accounts differs from the computed one, check price, quantity, discount and tax. Two codes share one text: the buyer cannot be the seller.",
+   "go": "One `case` can list several values, separated by commas.",
+   "lines": {
+    "80": "`same_as_issuer` and `same_as_seller` are the two spellings of the same problem."
+   }
+  },
+  {
+   "from": 83,
+   "to": 91,
+   "title": "Buyer, barcode, size",
+   "note": "`buyer_required`: this total requires buyer details; enter the name and national ID or do not complete the sale. `check_digit`: the GS1 barcode's check digit is wrong. `too_large`: the document is bigger than can be sent, split it."
+  },
+  {
+   "from": 92,
+   "to": 100,
+   "title": "ETA said no",
+   "note": "`refused`: ETA did not accept the document. `rejected`: refused with no reason given. `auth`: the sign in failed, check the client ID, the secret and your registration."
+  },
+  {
+   "from": 101,
+   "to": 109,
+   "title": "Temporary troubles",
+   "note": "`rate_limited`: ETA is busy or the request limit was hit, a retry follows. `unavailable`: ETA cannot be reached, check the internet. `missing`: ETA's answer did not mention the document. The Arabic versions promise an automatic retry."
+  },
+  {
+   "from": 110,
+   "to": 118,
+   "title": "Failed follow up steps",
+   "note": "Could not check whether ETA has the document; could not get its status; could not prepare it for sending. Each says it will be tried again."
+  },
+  {
+   "from": 119,
+   "to": 124,
+   "title": "Held and damaged",
+   "note": "`held`: sending is paused because of a problem that hits every document, such as the signing token, certificate or PIN. `bad_body`: the stored document is damaged and cannot be sent, issue it again."
+  },
+  {
+   "from": 125,
+   "to": 133,
+   "title": "Duplicates and missing reasons",
+   "note": "Two documents with the same internal number; two receipts with the same unique identifier (check one sale was not recorded twice); a receipt ETA marks invalid without saying why, to be looked up in ETA's portal."
+  },
+  {
+   "from": 134,
+   "to": 142,
+   "title": "Tax rule codes and the end",
+   "note": "`no_tax_rule`: no rule for this item on this date, set the tax in the settings or ask the accountant. `overlapping_rules`: two rules cover the same class and period. Any other code returns an empty text and `false`."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "ETA returned an error with its own `MessageAr` and a code this package knows. What does `Arabic` return?",
+   "options": [
+    "The package's Arabic text",
+    "ETA's Arabic text",
+    "Both joined",
+    "The English message"
+   ],
+   "answer": 1,
+   "why": "ETA's own text is checked first."
+  },
+  {
+   "q": "Why does `own` repeat the codes as literal strings?",
+   "options": [
+    "Constants cannot be used in a switch",
+    "So that `messages` does not pull the other packages into your program",
+    "To make the program faster",
+    "Because the codes differ in Arabic"
+   ],
+   "answer": 1,
+   "why": "The comment on `own` says so; a test guards against a missing code."
+  },
+  {
+   "q": "A `duplicate` error has an empty `Field`. What does it mean?",
+   "options": [
+    "A line is repeated",
+    "ETA already received the submission; do not issue the document again",
+    "Two tax rules overlap",
+    "Two barcodes are equal"
+   ],
+   "answer": 1,
+   "why": "`lookup` treats the field-less form as the queue's repeated submission."
+  }
+ ],
+ "try": "`go test ./messages -run TestPrecedenceAndFallback -v`"
+}

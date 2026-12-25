@@ -1,0 +1,48 @@
+{
+ "path": "cmd/eta-init/create_linux_test.go",
+ "title": "A write that fails leaves nothing behind",
+ "summary": "Tests that `create` in `main.go` removes a file it could only partly write, and does not touch a file that was already there. The `_linux_test.go` ending means it is built only on Linux.",
+ "before": [
+  "A **file size limit** is a setting of a Linux process: writing past it fails."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 19,
+   "title": "Imports and an earlier file",
+   "note": "`kept.go` stands for a file from an earlier run.",
+   "go": "A file name ending in `_linux_test.go` is a build rule: Go compiles it only for Linux."
+  },
+  {
+   "from": 20,
+   "to": 28,
+   "title": "Make writing fail",
+   "note": "The test lowers its own process's file size limit to 16 bytes, tries to create two files of 1024 bytes each, and then restores the limit. If the system does not allow changing the limit, the test is skipped.",
+   "go": "`syscall` gives direct access to operating system calls. `&syscall.Rlimit{...}` passes a pointer to a filled struct.",
+   "lines": {
+    "25": "A new file: the write stops part of the way.",
+    "26": "An existing file: it must be refused, not overwritten or removed."
+   }
+  },
+  {
+   "from": 29,
+   "to": 39,
+   "title": "Check what is left",
+   "note": "The first call must have failed and left no file. The second must have reported that the file exists, with the old content unchanged."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why remove the partly written file?",
+   "options": [
+    "To save disk space only",
+    "Otherwise a later run would find it and refuse, and it would not be valid code",
+    "Go requires it",
+    "The test would be slower"
+   ],
+   "answer": 1,
+   "why": "`checkExisting` stops when a target file already exists."
+  }
+ ],
+ "try": "On Linux: `go test ./cmd/eta-init -run TestFailedWriteLeavesNoFile -v`"
+}

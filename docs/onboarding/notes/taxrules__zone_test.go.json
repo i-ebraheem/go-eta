@@ -1,0 +1,18 @@
+{
+ "path": "taxrules/zone_test.go",
+ "title": "Checking the hand written Cairo clock",
+ "summary": "Compares the fallback offset rule with a real time zone database hour by hour, and checks the dates it produces around midnight.",
+ "before": [
+  "A **time zone database** lists the clock rules of places; Go can carry its own copy through the `time/tzdata` package."
+ ],
+ "segments": [
+  {"from": 1, "to": 8, "title": "Bring a database, for tests only",
+   "note": "Package `taxrules` (not `taxrules_test`) so the private functions are reachable. The blank import of `time/tzdata` builds a zone database into the test program. The package itself must work without one."},
+  {"from": 9, "to": 26, "title": "Every hour, 2015 to 2035",
+   "note": "`cairo()` must accept the database, and `cairoOffset` must equal it at every hour. A mistake in the summer time window would show as one wrong hour."},
+  {"from": 27, "to": 42, "title": "Dates without a database",
+   "note": "Passing `nil` as the zone forces the fallback. Summer midnight is 21:00 UTC and winter midnight 22:00 UTC, checked one second before and at the change."}
+ ],
+ "quiz": [],
+ "try": "`go test ./taxrules -run TestFallback -v`"
+}

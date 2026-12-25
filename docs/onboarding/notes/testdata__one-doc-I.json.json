@@ -1,0 +1,16 @@
+{
+"path": "testdata/one-doc-I.json",
+"title": "The signed sample",
+"summary": "ETA's signed version of the sample invoice: the same content as `one-doc.json` plus a real signature from the SDK. A test uses it to check that this library's verifier accepts it and agrees on the canonical text.",
+"before": ["A **signature** here is data that proves who signed a document and that it was not changed afterwards."],
+"segments": [
+ {"from": 1, "to": 446, "title": "The same invoice",
+  "note": "Line for line the invoice of `one-doc.json`, except that this file begins with an invisible **byte order mark** (three bytes some editors add) and line 446 ends with a comma because more follows.",
+  "watch": "The mark is why `Serialize` strips it before reading."},
+ {"from": 447, "to": 453, "title": "The signature",
+  "note": "`signatureType` `I` marks the issuer's signature. `value` is one very long line of **base64** (bytes written as letters and digits) holding a CAdES signature: the fingerprint of the canonical text, signed, together with the signer's certificate. `\\u002B` is JSON's way of writing `+`.",
+  "why": "The signature is excluded from the canonical text, since it did not exist when that text was signed."}
+],
+"quiz": [],
+"try": "Verify the signature: `go test -run TestVerifySDKSignedSample -v ./cades`"
+}

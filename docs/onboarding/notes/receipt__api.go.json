@@ -1,0 +1,250 @@
+{
+ "path": "receipt/api.go",
+ "title": "Talking to ETA about receipts",
+ "summary": "The HTTP calls for receipts: submit a batch, ask for one receipt's state, read a submission's errors, and search. The shapes of ETA's answers follow the SDK's descriptions and have not been confirmed against the real ETA.",
+ "before": [
+  "An **API call** is a request your program sends over HTTP to ETA's server, which answers with JSON.",
+  "`eta.Client` handles sign-in tokens and error answers; its `Do` method makes one call.",
+  "A **submission** is one request carrying many receipts, and ETA gives it its own id."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 14,
+   "title": "Imports",
+   "note": "Buffers, JSON, URLs and text conversion from Go, plus the root `eta` package.",
+   "go": "`context` carries cancellation and deadlines into calls, so you can give up on a slow request."
+  },
+  {
+   "from": 15,
+   "to": 25,
+   "title": "The envelope pieces",
+   "note": "The **envelope** is the text around the receipts in a submission: `{\"receipts\":[` before and `],\"signatures\":[]}` after. Receipts are not signed, so the list is empty; `envelopeBare` omits it.",
+   "watch": "These response shapes are unconfirmed, as the comment above says."
+  },
+  {
+   "from": 26,
+   "to": 34,
+   "title": "ETA's refusal",
+   "note": "Why a receipt was not accepted: a code, a message, the field involved, and possibly more specific errors nested inside.",
+   "go": "`Details []Error` makes the type **recursive**: an error holds a list of errors."
+  },
+  {
+   "from": 35,
+   "to": 48,
+   "title": "Accepted and refused",
+   "note": "Accepted means taken for processing, not yet judged valid. The `longId` is another identifier ETA returns. A refused one carries its error.",
+   "go": "Struct tags such as `json:\"longId\"` map JSON names to Go fields."
+  },
+  {
+   "from": 49,
+   "to": 55,
+   "title": "Submission answer",
+   "note": "The submission id and the two lists. One submission can partly succeed."
+  },
+  {
+   "from": 56,
+   "to": 65,
+   "title": "Batch: limits on count",
+   "note": "`Batch` builds the request body. You can also save it to a file and upload it in ETA's portal by hand. It refuses an empty list or more than 500 receipts.",
+   "go": "`[][]byte` is a list of byte slices, one per stored receipt."
+  },
+  {
+   "from": 66,
+   "to": 71,
+   "title": "Batch: open the envelope",
+   "note": "Picks the ending that matches the quirk and writes the opening text into a buffer.",
+   "go": "`bytes.Buffer` grows as you write to it."
+  },
+  {
+   "from": 72,
+   "to": 81,
+   "title": "Batch: glue the bytes together",
+   "note": "Writes each receipt's stored JSON with commas between, then the end. Each body is only checked to be valid JSON.",
+   "why": "The receipts are **concatenated**, never decoded and written again. Rewriting could change the bytes, and then they would no longer match the uuid computed from them.",
+   "go": "`req.Write(b)` appends bytes unchanged."
+  },
+  {
+   "from": 82,
+   "to": 87,
+   "title": "Batch: limit on size",
+   "note": "Refuses more than 1,500,000 bytes for the whole request.",
+   "go": "`req.Bytes()` returns what was collected."
+  },
+  {
+   "from": 88,
+   "to": 100,
+   "title": "Submit",
+   "note": "Builds the batch and posts it to `/api/v1/receiptsubmissions`, decoding the answer. It returns an error for a failed request; refused receipts are in the result, not an error.",
+   "go": "`ctx context.Context` comes first by Go convention. `&out` passes the address so `Do` can fill it in."
+  },
+  {
+   "from": 101,
+   "to": 109,
+   "title": "One receipt's state",
+   "note": "Identifiers and a status word, kept as ETA writes it."
+  },
+  {
+   "from": 110,
+   "to": 123,
+   "title": "GetDetails: the expected shape",
+   "note": "Declares what the answer may look like: the fields either at the top or under `receipt`.",
+   "go": "Types can be declared inside a function. An **embedded** struct (`summary` with no field name) lifts its fields into the outer struct, so `raw.UUID` works."
+  },
+  {
+   "from": 124,
+   "to": 133,
+   "title": "GetDetails: the call",
+   "note": "Asks for `/receipts/{uuid}/details`. `pick` chooses the first non-empty of two values.",
+   "why": "The documentation puts the status under `receipt`; accepting the top level too makes a slightly different answer still work.",
+   "go": "`url.PathEscape` encodes characters that would otherwise change the meaning of the address."
+  },
+  {
+   "from": 134,
+   "to": 144,
+   "title": "GetDetails: no status is an error",
+   "note": "Builds the result. An answer with no status is treated as a failure, not as an empty state."
+  },
+  {
+   "from": 145,
+   "to": 154,
+   "title": "Raw",
+   "note": "Fetches the receipt as submitted, plus ETA's additions, without interpreting it. An empty answer is an error.",
+   "go": "`json.RawMessage` is JSON kept as bytes, not decoded."
+  },
+  {
+   "from": 155,
+   "to": 167,
+   "title": "A value that may be a number or text",
+   "note": "If ETA writes an error code as `\"12\"` or as `12`, both become the text `12`.",
+   "why": "A strict type would make the whole answer fail to decode over one code.",
+   "go": "A type with an `UnmarshalJSON` method decides for itself how to be read from JSON. That satisfies the `json.Unmarshaler` **interface** (a list of methods a type can provide) just by having the method."
+  },
+  {
+   "from": 168,
+   "to": 176,
+   "title": "Validation finding",
+   "note": "Where the problem is, its code, the message in English and Arabic, and nested findings."
+  },
+  {
+   "from": 177,
+   "to": 183,
+   "title": "A failed step",
+   "note": "ETA validates in named steps; this names the step that failed and why."
+  },
+  {
+   "from": 184,
+   "to": 195,
+   "title": "A receipt in a list",
+   "note": "The summary of one receipt as returned by submission details and searches, with any errors."
+  },
+  {
+   "from": 196,
+   "to": 201,
+   "title": "Paging",
+   "note": "Long lists come in pages; these say how many pages and items there are."
+  },
+  {
+   "from": 202,
+   "to": 210,
+   "title": "A submission's state",
+   "note": "Overall status, counts, and one page of receipts."
+  },
+  {
+   "from": 211,
+   "to": 224,
+   "title": "GetSubmission",
+   "note": "Fetches one page of a submission, counting pages from 1. This is where ETA says why a receipt is invalid. A missing list is an error.",
+   "go": "In the format, `%s` is replaced by the escaped id and each `%d` by a number. Text after `?` in an address is the **query**, extra named settings."
+  },
+  {
+   "from": 225,
+   "to": 227,
+   "title": "A shared error",
+   "note": "If an answer lacks the list altogether, you must not conclude there is nothing there.",
+   "go": "`errors.New` makes an error value. Declared once as a variable, it can be reused and compared."
+  },
+  {
+   "from": 228,
+   "to": 241,
+   "title": "Search filters",
+   "note": "All filters are optional. Some apply only to `Recent`, others only to `Search`, as the comment says."
+  },
+  {
+   "from": 242,
+   "to": 247,
+   "title": "One page of results",
+   "note": "The receipts and the paging numbers."
+  },
+  {
+   "from": 248,
+   "to": 256,
+   "title": "Query: the text filters",
+   "note": "Turns the filled text filters into address parameters, skipping empty ones.",
+   "go": "`url.Values` collects name and value pairs. The `map[string]string{...}` written in place pairs ETA's parameter names with your values."
+  },
+  {
+   "from": 257,
+   "to": 270,
+   "title": "Query: dates and pages",
+   "note": "Dates are written in universal time (UTC), and only when set. Page numbers only when above zero.",
+   "go": "`t.IsZero()` detects a time never set. `strconv.Itoa` turns a number into text."
+  },
+  {
+   "from": 271,
+   "to": 281,
+   "title": "Shared list call",
+   "note": "Both searches use this: build the address, fetch, and refuse an answer with no list.",
+   "go": "`list` starts with a small letter, so it is private to the package. `Encode` writes the parameters safely escaped."
+  },
+  {
+   "from": 282,
+   "to": 290,
+   "title": "Search",
+   "note": "Waits for its turn first. ETA limits searches to about one every 2 seconds, and the client spaces them.",
+   "go": "`c.WaitSearch(ctx)` blocks until allowed, or returns early if the context is cancelled."
+  },
+  {
+   "from": 291,
+   "to": 294,
+   "title": "Recent",
+   "note": "Lists recently issued and received receipts. It does not wait like `Search` does."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why does `Batch` paste stored receipt bytes together instead of decoding and re-encoding them?",
+   "options": [
+    "Re-encoding could change the bytes, which would no longer match each receipt's uuid",
+    "Go cannot decode JSON twice",
+    "It is the only way to add signatures",
+    "ETA requires receipts sorted by size"
+   ],
+   "answer": 0,
+   "why": "The uuid was computed from that exact content, so the content is sent untouched."
+  },
+  {
+   "q": "`Submit` returns a nil error, but one receipt was refused. Where do you find that out?",
+   "options": [
+    "It panics",
+    "In `RejectedDocuments` of the result",
+    "Only by calling `Raw`",
+    "Nowhere, refusals are dropped"
+   ],
+   "answer": 1,
+   "why": "A nil error means the request worked. Each receipt's fate is in the two lists."
+  },
+  {
+   "q": "A submission details answer has no `receipts` list at all. What does `GetSubmission` return?",
+   "options": [
+    "An empty submission",
+    "The previous page",
+    "An error, so it is not read as \"nothing there\"",
+    "A crash"
+   ],
+   "answer": 2,
+   "why": "`errNoList` exists exactly so an unexpected answer is not mistaken for an empty one."
+  }
+ ],
+ "try": "Run `go test ./receipt -run TestBatch -v`, then read the test: it compares the batch to the two bodies glued with a comma inside the envelope."
+}

@@ -1,0 +1,174 @@
+{
+ "path": "codes/lists/lists.go",
+ "title": "ETA's code lists, built into your program",
+ "summary": "ETA publishes fixed lists: tax types and subtypes, units of measure, countries, business activities and currencies. This package packs those JSON files inside the compiled program and lets you list or look up entries without any network. It imports no other go-eta package.",
+ "before": [
+  "A tax type is a code from T1 to T20 (T1 is value added tax); a subtype says which kind or rate of that tax.",
+  "The data is a snapshot downloaded on the date in `codes/lists/data/SOURCE`."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 6,
+   "title": "A snapshot, not the truth",
+   "note": "The lists are copies taken at one moment. ETA may accept codes added later or refuse some listed here, and none of it is confirmed against the real ETA."
+  },
+  {
+   "from": 7,
+   "to": 18,
+   "title": "Oddities you will meet",
+   "note": "The files are stored **unmodified**, so ETA's quirks show through. Remember at least these: the unit `ST` appears twice (a short ton and a sheet), `KG` means a keg while a kilogram is `KGM`, and T9 and T17 have English names that disagree with their Arabic names (the Arabic says service charge). Lookups are exact, case included, and every function hands you a copy.",
+   "watch": "Do not \"fix\" a unit by guessing from its letters. Sending `KG` for kilograms would say kegs."
+  },
+  {
+   "from": 19,
+   "to": 28,
+   "title": "Embedding the files",
+   "note": "`//go:embed data/*.json` tells the compiler to copy those files into the program. Your application needs no data folder at run time.",
+   "go": "A comment beginning `//go:embed` is a **directive** the compiler obeys. `embed.FS` behaves like a small read-only file system.",
+   "lines": {
+    "26": "No space after `//`, or it would be an ordinary comment."
+   }
+  },
+  {
+   "from": 29,
+   "to": 42,
+   "title": "The two public shapes",
+   "note": "`Entry` is a code with its English and Arabic names; Arabic may be empty. `TaxSubtype` is an `Entry` plus the tax type it belongs to.",
+   "go": "Writing just `Entry` inside a struct **embeds** it: its fields can be used directly, so `s.Code` works."
+  },
+  {
+   "from": 43,
+   "to": 51,
+   "title": "One record shape for every file",
+   "note": "The files spell keys differently (`code` or `Code`, `desc_en` or `Desc_en`). One struct reads them all, because Go's JSON decoder matches key names without regard to case. Only the subtype file has `TaxtypeReference`."
+  },
+  {
+   "from": 52,
+   "to": 58,
+   "title": "A table: list plus index",
+   "note": "Each list is kept twice: in file order in `all`, and as a `map` from code to position for quick lookup. `list` returns a clone so you cannot damage the shared data.",
+   "go": "`table[T any]` is **generic** over the entry type. A `map` is Go's lookup table from keys to values.",
+   "lines": {
+    "54": "Holds the first occurrence only, which matters for `ST`.",
+    "57": "`slices.Clone` makes an independent copy."
+   }
+  },
+  {
+   "from": 59,
+   "to": 66,
+   "title": "find",
+   "note": "Looks the code up in the index and reports whether it exists.",
+   "go": "`i, ok := m[k]` tells you if the key was there. `var zero T` produces an empty value of type `T`."
+  },
+  {
+   "from": 67,
+   "to": 74,
+   "title": "Load on first use",
+   "note": "`load` does not read anything yet. It returns a function that reads and decodes the file the first time it is called and remembers the result. A program that never asks for currencies never decodes them.",
+   "go": "`sync.OnceValue` wraps a function so it runs once, safely even when many goroutines (Go's lightweight threads) call at the same time. `panic` stops the program; it is used for situations that mean the program itself is broken.",
+   "why": "The files are built in and tested, so failing to read one can only mean a broken build, not something a caller could handle."
+  },
+  {
+   "from": 75,
+   "to": 78,
+   "title": "Decode",
+   "note": "Reads the JSON array into the raw records."
+  },
+  {
+   "from": 79,
+   "to": 89,
+   "title": "Convert and index",
+   "note": "Converts every record and notes the position of each code the **first** time it is seen.",
+   "go": "`convert func(record) T` is a function passed as an argument, so the same loader builds entries or subtypes.",
+   "lines": {
+    "79": "`make` sizes the list and map in advance.",
+    "82": "A later duplicate keeps the earlier position."
+   }
+  },
+  {
+   "from": 90,
+   "to": 93,
+   "title": "The two converters",
+   "note": "One builds an `Entry`, the other a `TaxSubtype` around it."
+  },
+  {
+   "from": 94,
+   "to": 104,
+   "title": "The seven tables",
+   "note": "One lazy loader per file.",
+   "why": "They are package variables, but they only cache what is embedded, and callers only get copies, so no shared state can change.",
+   "go": "`var ( ... )` declares several variables at package level. Each holds a function, so you write `taxTypes()` to get the table."
+  },
+  {
+   "from": 105,
+   "to": 116,
+   "title": "Tax types",
+   "note": "ETA splits tax types into two files: taxable ones (T1 to T12) and non-taxable ones (T13 to T20). You list or look up each separately.",
+   "lines": {
+    "109": "The `bool` is false when the code is not in this half."
+   }
+  },
+  {
+   "from": 117,
+   "to": 122,
+   "title": "Tax subtypes",
+   "note": "All subtypes, or one by its code. The lookup function is called `FindTaxSubtype` because `TaxSubtype` is already the name of the type."
+  },
+  {
+   "from": 123,
+   "to": 133,
+   "title": "Subtypes of one tax type",
+   "note": "Walks all subtypes and keeps those whose parent matches. For an unknown type nothing is appended, so you get `nil`.",
+   "go": "Appending to a nil slice works; a slice is Go's growable list. `range` yields copies, so you cannot change the cache through the result."
+  },
+  {
+   "from": 134,
+   "to": 145,
+   "title": "Units and countries",
+   "note": "Units of measure for invoice lines, and two letter country codes such as `EG`."
+  },
+  {
+   "from": 146,
+   "to": 156,
+   "title": "Activities and currencies",
+   "note": "Activity codes describe what a taxpayer's business does. Currencies use three letters such as `EGP`, the Egyptian pound."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "What does `UnitType(\"ST\")` return?",
+   "options": [
+    "Sheet",
+    "An error because the code is duplicated",
+    "The first one in the file, a short ton",
+    "Both entries"
+   ],
+   "answer": 2,
+   "why": "The index keeps the first occurrence; `UnitTypes()` still lists both."
+  },
+  {
+   "q": "Why can you change an element of the slice returned by `TaxTypes()` without affecting others?",
+   "options": [
+    "Go strings cannot be changed",
+    "You receive a clone of the cached list",
+    "The file is read again on each call",
+    "A mutex locks the list"
+   ],
+   "answer": 1,
+   "why": "`list` returns `slices.Clone(t.all)`."
+  },
+  {
+   "q": "When is `CurrencyCodes.json` decoded?",
+   "options": [
+    "When the program is compiled",
+    "When the program starts",
+    "The first time a currency function is called",
+    "On every call"
+   ],
+   "answer": 2,
+   "why": "`sync.OnceValue` delays the work to the first call and keeps the result."
+  }
+ ],
+ "try": "`go test ./codes/lists -run TestLookups -v`, then run `go doc github.com/i-ebraheem/go-eta/codes/lists` to see the public functions."
+}

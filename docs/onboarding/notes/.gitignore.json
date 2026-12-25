@@ -1,0 +1,14 @@
+{
+"path": ".gitignore",
+"title": "Keeping keys out of history",
+"summary": "Tells Git, the version control tool, which files never to add. Here it lists files that usually hold private keys.",
+"before": ["A **private key** is the secret that lets someone sign documents as you."],
+"segments": [
+ {"from": 1, "to": 3, "title": "Key file types",
+  "note": "`*.pfx` and `*.p12` are bundles holding a certificate with its private key, the kind of file used to sign invoices. `*.key` is a bare key file. `*` matches any name.",
+  "why": "Once a secret is committed it stays in the history even if the file is deleted later.",
+  "watch": "This only protects files with these endings that Git is not already tracking. It does nothing for passwords or PINs typed into source code."}
+],
+"quiz": [],
+"try": "Ask Git whether a name would be ignored (the file need not exist): `git check-ignore -v seal.pfx`"
+}

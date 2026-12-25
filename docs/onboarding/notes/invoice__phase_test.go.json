@@ -1,0 +1,87 @@
+{
+ "path": "invoice/phase_test.go",
+ "title": "When is a cancellation real?",
+ "summary": "A large table of date combinations that fixes how a cancellation or rejection is judged: requested, declined or final. It also checks that ETA's clock is used, and that `Lookup` reads these dates from the details.",
+ "before": [
+  "A request to cancel (by the seller) or reject (by the buyer) can be declined for a while before it takes effect.",
+  "The **delayed date** is the end of that period.",
+  "The function under test is `request` in `transport.go`, reached through `Transport.Status`."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 21,
+   "title": "Setup and the three dates",
+   "note": "The imports, and a small struct holding the dates of one request.",
+   "go": "`dates{before, future, \"\"}` fills a struct's fields in order."
+  },
+  {
+   "from": 22,
+   "to": 41,
+   "title": "Names for the moments",
+   "note": "Time is frozen at noon on 10 March 2026. Short names stand for a request, a later decline, an ended window, this exact moment, a future one, an unreadable date and the four phases.",
+   "go": "Constants can be declared inside a function."
+  },
+  {
+   "from": 42,
+   "to": 78,
+   "title": "The table",
+   "note": "Each row gives a name, whether ETA's status already says cancelled or rejected, the three dates, and the expected phase. Read it as the rulebook.",
+   "why": "Most rows with unreadable or contradicting dates expect `requested`, the cautious answer that keeps the document open. Two exceptions are worth finding: an unreadable request date with an ended window is `final`, and an unreadable decline with no request date is `declined`.",
+   "go": "A slice of an unnamed struct, looped over, is the **table-driven test** pattern common in Go."
+  },
+  {
+   "from": 79,
+   "to": 97,
+   "title": "Run each row twice",
+   "note": "Each row runs as a cancellation and as a rejection, because the field names differ only by `cancel` or `reject`. The fake answer is assembled as a map, leaving out empty dates.",
+   "go": "`t.Run` starts a named **subtest** that can be run and reported alone."
+  },
+  {
+   "from": 98,
+   "to": 126,
+   "title": "Check the answer",
+   "note": "The row's status changes only when the phase is final. The other kind of request must stay empty. Known dates must come back as `At` and `FinalAt`, and the status reason is kept only for a final rejection."
+  },
+  {
+   "from": 127,
+   "to": 153,
+   "title": "Servers with a chosen clock",
+   "note": "`clocked` starts a server whose `Date` header says one time, while the client believes another. `frozen` is the case where both agree.",
+   "why": "This is how a test can fake a computer whose clock is wrong."
+  },
+  {
+   "from": 154,
+   "to": 171,
+   "title": "A wrong local clock",
+   "note": "The local clock is 3 hours early or late. A window that ended an hour ago by ETA's clock must still count as over, and one ending in an hour as open.",
+   "watch": "The variable is called `real`, which hides Go's built-in function `real` inside this function."
+  },
+  {
+   "from": 172,
+   "to": 189,
+   "title": "Lookup and dead matches: the cases",
+   "note": "The search says `Cancelled` or `Rejected`, but the details decide. Each case lists the details and the state expected: still valid with a pending or declined request, truly cancelled or rejected, or unknown."
+  },
+  {
+   "from": 190,
+   "to": 204,
+   "title": "Run them",
+   "note": "Each case goes through `Lookup` with the fixed-answer server. Last, details that say nothing (`{}`) must give an error that is not \"not found\"."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "ETA says `Cancelled`, the delayed date is unreadable. Which phase does the table expect?",
+   "options": [
+    "final",
+    "requested",
+    "declined",
+    "none"
+   ],
+   "answer": 1,
+   "why": "Without a readable end of the window, nothing shows that the period for declining is over."
+  }
+ ],
+ "try": "Run a single row of the table: `go test ./invoice -run 'TestCancellationAndRejectionPhases/cancellation/^window_over$' -v`."
+}

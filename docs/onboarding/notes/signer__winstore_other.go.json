@@ -1,0 +1,55 @@
+{
+  "path": "signer/winstore_other.go",
+  "title": "The stand-in for other systems",
+  "summary": "The Windows certificate store only exists on Windows. This file provides the same three function names on every other system, each answering `ErrUnsupported`, so that code calling them still compiles on Linux.",
+  "before": [
+    "Go can include or skip whole files depending on the operating system you build for."
+  ],
+  "segments": [
+    {
+      "from": 1,
+      "to": 6,
+      "title": "Only when not Windows",
+      "note": "The first line is an instruction to the compiler: include this file only when the target is **not** Windows. Its twin, `winstore_windows.go`, is included only for Windows. Exactly one of the two is ever in your program.",
+      "go": "`//go:build !windows` is a **build constraint**. `!` means not. It must appear before `package`, followed by a blank line."
+    },
+    {
+      "from": 7,
+      "to": 14,
+      "title": "Three polite refusals",
+      "note": "Same names and signatures as the real functions. Each returns nothing plus `ErrUnsupported`.",
+      "why": "Without them, any program that mentions these functions would fail to compile on Linux, and you would need build constraints in your own code too.",
+      "go": "A parameter may be listed by type only, like `(Config)`, when the function does not use it.",
+      "lines": {
+        "8": "Called by `Open` when the kind is `windows_store`.",
+        "11": "Would list the certificates for a settings screen.",
+        "14": "Called by `PeekCertificate`."
+      }
+    }
+  ],
+  "quiz": [
+    {
+      "q": "You build a program on Linux that calls `signer.Open` with kind `windows_store`. What happens?",
+      "options": [
+        "It fails to compile",
+        "It crashes at start-up",
+        "It compiles, and `Open` returns `ErrUnsupported`",
+        "It reads the certificate from a file instead"
+      ],
+      "answer": 2,
+      "why": "This file supplies `OpenWindowsStore` on other systems, and it only returns that error."
+    },
+    {
+      "q": "What decides whether this file or `winstore_windows.go` is in your program?",
+      "options": [
+        "The `//go:build` line, checked when the program is built",
+        "A setting in `Config`",
+        "A check made while the program runs",
+        "The order of the file names"
+      ],
+      "answer": 0,
+      "why": "Build constraints pick the files at compile time."
+    }
+  ],
+  "try": "Ask Go which files it compiles for each system and compare the two lists: `go list -f '{{.GoFiles}}' ./signer` and then `GOOS=windows go list -f '{{.GoFiles}}' ./signer`"
+}

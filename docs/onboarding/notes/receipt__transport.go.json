@@ -1,0 +1,218 @@
+{
+ "path": "receipt/transport.go",
+ "title": "Plugging receipts into the queue",
+ "summary": "The `queue` package decides when to send and check documents, but knows nothing about receipts. This file is the adapter: it lets a `queue.Runner` send receipts, ask their status, and find out whether an earlier send arrived.",
+ "before": [
+  "The **queue** works through rows your application stores, one per document, each with a status such as pending, submitted, valid or invalid.",
+  "An **interface** is Go's list of methods; any type that has them can be used where the interface is expected.",
+  "A receipt's uuid is computed before sending, so it can be asked about even if the answer to the send was lost."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 12,
+   "title": "Imports",
+   "note": "Besides the root package, this imports `queue`, whose interfaces it implements.",
+   "go": "`import` lists the packages used."
+  },
+  {
+   "from": 13,
+   "to": 20,
+   "title": "Errors the adapter adds",
+   "note": "A stored body that is not a receipt, two receipts with the same uuid in one batch, and ETA calling a receipt invalid without giving reasons."
+  },
+  {
+   "from": 21,
+   "to": 27,
+   "title": "The Transport",
+   "note": "Holds the client and the quirk switches. Run the runner with `Ordered` set.",
+   "why": "Each receipt names the previous one, so a later receipt must not overtake an earlier one."
+  },
+  {
+   "from": 28,
+   "to": 39,
+   "title": "Promises and limits",
+   "note": "Lines 28 to 32 make the compiler check that `Transport` has all the methods of the three interfaces. `Limits` tells the runner how big a batch may be: 500 receipts, 1.5 MB, including the envelope text.",
+   "go": "`var _ queue.Transport = Transport{}` assigns to `_`, the blank name, which keeps nothing. Its only job is to fail the build if a method is missing."
+  },
+  {
+   "from": 40,
+   "to": 50,
+   "title": "Peek inside a stored body",
+   "note": "Reads just the uuid and receipt number from the stored JSON. `ok` is false when it cannot be read or has no uuid.",
+   "go": "Decoding into a small unnamed struct ignores every other field. The function returns three values."
+  },
+  {
+   "from": 51,
+   "to": 56,
+   "title": "Submit: bookkeeping",
+   "note": "ETA's answer speaks of uuids and receipt numbers, but the queue speaks of row IDs. These two tables translate back. A number may appear on several rows, so it maps to a list.",
+   "go": "`map[string][]string` maps text to a list of text."
+  },
+  {
+   "from": 57,
+   "to": 69,
+   "title": "Submit: weed out bad rows",
+   "note": "A row whose body is unreadable, or repeats a uuid already in this batch, gets a result with an error and `Accepted` false. It is not sent.",
+   "watch": "`Accepted: false` tells the runner the row is refused for good, so it ends up invalid (after a lookup if an earlier send may have delivered it).",
+   "go": "A `switch` with no value picks the first true `case`. `byUUID[uuid] != \"\"` means the uuid was already seen, since a missing key reads as empty."
+  },
+  {
+   "from": 70,
+   "to": 80,
+   "title": "Submit: send the rest",
+   "note": "Remembers each good row, sends all their bodies in one batch, and returns an error if the request failed. If nothing is left to send, there is no request at all.",
+   "lines": {
+    "77": "This is the package function `Submit` from `api.go`, not this method."
+   }
+  },
+  {
+   "from": 81,
+   "to": 86,
+   "title": "Submit: accepted",
+   "note": "For each accepted uuid, report the row as accepted with ETA's identifiers and the submission id.",
+   "go": "`if id := byUUID[a.UUID]; id != \"\"` looks up and tests in one line."
+  },
+  {
+   "from": 87,
+   "to": 98,
+   "title": "Submit: refused",
+   "note": "Matches a refusal by uuid, or else by receipt number when exactly one row has that number. Rows that ETA did not mention get no result, and the runner retries them later.",
+   "why": "Matching by number only when it is unique avoids blaming the wrong row."
+  },
+  {
+   "from": 99,
+   "to": 107,
+   "title": "Flatten a refusal: a leaf",
+   "note": "ETA's error may hold errors inside errors. One with nothing inside is a finding in itself. The field is the property path, or the target if there is no path."
+  },
+  {
+   "from": 108,
+   "to": 114,
+   "title": "Flatten a refusal: go deeper",
+   "note": "Otherwise only the innermost ones, the specific findings, are collected into a flat list.",
+   "go": "The function calls itself (**recursion**). `refusal(d)...` spreads a list so `append` adds its items one by one."
+  },
+  {
+   "from": 115,
+   "to": 120,
+   "title": "Validation: the finding itself",
+   "note": "Keeps both languages. A finding that only wraps others, with no message of its own, is skipped."
+  },
+  {
+   "from": 121,
+   "to": 129,
+   "title": "Validation: the findings inside",
+   "note": "Each nested finding is flattened the same way. A child without a path inherits its parent's."
+  },
+  {
+   "from": 130,
+   "to": 138,
+   "title": "Finding the reasons",
+   "note": "The status call does not say why a receipt is invalid; the submission does. Without a submission id there is nothing to ask, so a placeholder reason is returned. 500 receipts in pages of 100 is 5 pages."
+  },
+  {
+   "from": 139,
+   "to": 147,
+   "title": "Walk the pages",
+   "note": "Fetches one page at a time and looks for this receipt.",
+   "go": "`strings.EqualFold` compares ignoring letter case, so capital and small hex match."
+  },
+  {
+   "from": 148,
+   "to": 156,
+   "title": "Collect the reasons",
+   "note": "When the receipt is found, return its errors, or the placeholder if it lists none.",
+   "go": "A slice with nothing appended is still `nil`, which the test on line 152 uses."
+  },
+  {
+   "from": 157,
+   "to": 163,
+   "title": "Give up",
+   "note": "Stop when a page is empty or the last one was read. Not finding the receipt also gives the placeholder.",
+   "go": "`break` leaves the loop early."
+  },
+  {
+   "from": 164,
+   "to": 171,
+   "title": "Translate ETA's status words",
+   "note": "Maps ETA's text to the queue's statuses, ignoring capital letters."
+  },
+  {
+   "from": 172,
+   "to": 179,
+   "title": "The other words",
+   "note": "Both spellings of cancelled are accepted. An unknown word becomes empty, meaning unknown, not a guess."
+  },
+  {
+   "from": 180,
+   "to": 184,
+   "title": "Build the state",
+   "note": "Converts the details into what the queue wants, keeping the known submission id if ETA omits it."
+  },
+  {
+   "from": 185,
+   "to": 195,
+   "title": "Add reasons for invalid",
+   "note": "Only invalid receipts need the extra calls.",
+   "why": "If fetching the reasons fails, an error is returned, so the row waits and is not marked invalid with no explanation."
+  },
+  {
+   "from": 196,
+   "to": 207,
+   "title": "Status",
+   "note": "Asks about a receipt ETA already accepted, using the uuid stored on the row."
+  },
+  {
+   "from": 208,
+   "to": 217,
+   "title": "Lookup: did it arrive?",
+   "note": "Used before resending a row that may already have reached ETA, for instance after a timeout. The uuid comes from the stored body. A body without one could never have been accepted.",
+   "go": "`queue.ErrNotFound` is a specific error value the runner recognises."
+  },
+  {
+   "from": 218,
+   "to": 229,
+   "title": "Lookup: interpret the answer",
+   "note": "Only ETA's **404** (the HTTP code for not found) means \"not received\" and allows a resend. Any other failure is passed on, because it says nothing about the receipt.",
+   "why": "Treating a timeout as \"not there\" could send the same sale twice.",
+   "go": "`errors.As` checks whether the error is, or wraps, an `*eta.APIError`, and if so puts it in `ae`."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "A send timed out. Later the lookup fails with a server error. May the receipt be resent now?",
+   "options": [
+    "Yes, any failure means it is not there",
+    "Yes, but with a new uuid",
+    "No, only a not found answer allows resending",
+    "No, the row becomes invalid"
+   ],
+   "answer": 2,
+   "why": "A server error says nothing about whether ETA has the receipt."
+  },
+  {
+   "q": "What is the purpose of the `var ( _ queue.Transport = Transport{} ... )` block?",
+   "options": [
+    "The build fails if `Transport` stops satisfying those interfaces",
+    "It creates three spare transports for speed",
+    "It registers the transport with the queue at start",
+    "It sets default values"
+   ],
+   "answer": 0,
+   "why": "Assigning to `_` stores nothing; only the type check remains."
+  },
+  {
+   "q": "Why should the runner be `Ordered` for receipts?",
+   "options": [
+    "ETA sorts receipts by total",
+    "Each receipt names the previous one, so none should overtake it",
+    "It makes batches smaller",
+    "Without it lookups are impossible"
+   ],
+   "answer": 1,
+   "why": "The chain of `previousUUID` links is kept by sending in order."
+  }
+ ],
+ "try": "Run `go test ./etatest -run 'TestEndToEnd/receipt' -v` to watch receipts go through a runner against the fake ETA."
+}

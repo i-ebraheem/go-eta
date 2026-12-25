@@ -1,0 +1,25 @@
+{
+ "path": "codes/lists/data/TaxTypes.json",
+ "title": "The taxable tax types, T1 to T12",
+ "summary": "A JSON array of 12 objects, each with `Code`, `Desc_en` (English name) and `Desc_ar` (Arabic name). Downloaded from ETA's SDK and stored unchanged; `lists.TaxTypes()` reads it.",
+ "before": [
+  "A JSON **array** is an ordered list in square brackets; each **object** in curly braces is a set of named values."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 21,
+   "title": "T1 to T4",
+   "note": "T1 is value added tax (VAT). T2 and T3 are the table tax, a separate tax on a listed set of goods and services, as a percentage and as a fixed amount. T4 is withholding tax, money the buyer keeps back and pays to the tax authority on the seller's account. Each Arabic name says the same as the English one."
+  },
+  {
+   "from": 22,
+   "to": 62,
+   "title": "T5 to T12",
+   "note": "Stamping tax (percentage, amount), entertainment tax, resource development fee, a tax at line 44 named \"Table tax (percentage)\", municipality fees, medical insurance fee and other fees.",
+   "watch": "T9 is an upstream oddity: its English name says \"Table tax (percentage)\" but its Arabic name `رسم خدمة` means **service charge**, and its subtypes are service charges too. The file has no final newline and is kept that way."
+  }
+ ],
+ "quiz": [],
+ "try": "List code and English name: `python3 -I -c 'import json,sys; [print(x[\"Code\"], x[\"Desc_en\"]) for x in json.load(open(sys.argv[1], encoding=\"utf-8\"))]' codes/lists/data/TaxTypes.json`"
+}

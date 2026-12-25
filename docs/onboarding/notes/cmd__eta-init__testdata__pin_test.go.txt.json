@@ -1,0 +1,32 @@
+{
+ "path": "cmd/eta-init/testdata/pin_test.go.txt",
+ "title": "What a signer problem costs",
+ "summary": "A test that runs inside a generated package. It replaces the real USB token with a fake one that counts how often it is opened and asked to sign, and checks that no failure can burn through a token's PIN tries.",
+ "before": [
+  "A **token** is a USB device holding the signing key; it locks after a few wrong PINs.",
+  "The generated `eta_on.go` has a field `openSigner` that a test may replace.",
+  "A **pass** is one call of `RunInvoices`."
+ ],
+ "segments": [
+  {"from": 1, "to": 22, "title": "Build tag and imports",
+   "note": "Compiled only in builds with ETA, since it tests the real service. It uses `etatest` to make test certificates."},
+  {"from": 23, "to": 43, "title": "A fake token that counts",
+   "note": "`token` has the three methods of go-eta's `Signer`: give the certificate, sign a digest, close. A **digest** is the short fingerprint of data that actually gets signed. `open` and `SignDigest` count their calls and can be told to fail.",
+   "go": "No declaration says \"token is a Signer\". In Go, having the methods is enough."},
+  {"from": 44, "to": 60, "title": "Setup",
+   "note": "A certificate maker, a local server that counts requests, and settings with ETA switched on. Each case will run 5 passes.",
+   "why": "The server is there to prove that a signer problem causes no traffic at all.",
+   "lines": {"53": "A certificate valid for one more hour. A negative duration later makes an expired one."}},
+  {"from": 61, "to": 75, "title": "The table of cases",
+   "note": "Each row says: what fails, how many opens and signatures are allowed **after all five passes**, and which name `Report.Signer` must show.\n\nA wrong or blocked PIN: 1 open and 1 signature in total. A missing token or cancelled prompt: retried once per pass, never once per invoice. An expired certificate: opened each pass, but the key is never used.",
+   "go": "A slice of unnamed structs is the usual Go way to write a **table-driven test**: one loop, many cases.",
+   "lines": {"61": "Errors are wrapped with extra text, so the code under test must use `errors.Is`."}},
+  {"from": 76, "to": 112, "title": "Run the case",
+   "note": "Twenty pending rows are created, the service is built and its signer opener swapped for the fake. In each of 5 passes the retry times are cleared, so rows are due again, and exactly one row must be deferred. `Close` is called after each pass.\n\nAt the end the counts must match, every row must still be pending with zero attempts, and the server must have seen nothing.",
+   "why": "Calling `Close` between passes shows that the memory of a bad PIN survives it.",
+   "go": "`s.(*service)` is a **type assertion**: \"this interface value is really a `*service`\", which gives access to its private field. It works because the test is in the same package."}
+ ],
+ "quiz": [
+  {"q": "With a wrong PIN, 20 rows and 5 passes, how many signature attempts does the test allow?", "options": ["100", "20", "5", "1"], "answer": 3, "why": "The first failure is remembered, so neither other rows nor later passes try the key again."}
+ ]
+}

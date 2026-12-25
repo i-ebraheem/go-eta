@@ -1,0 +1,196 @@
+{
+  "path": "signer/token.go",
+  "title": "Never waste a PIN",
+  "summary": "A USB token locks itself after a few wrong PINs, and unlocking it can be a real chore. This file holds the careful logic around a token key: translate Windows failure numbers into the package's named errors, and stop using the key forever after one failure that was, or might have been, the PIN. It contains no Windows calls, so it can be tested on any computer.",
+  "before": [
+    "A **token** is a small hardware device that holds a private key and signs for you once you unlock it with a PIN.",
+    "Think of a bank card: a few wrong codes at the cash machine and it is blocked.",
+    "A **mutex** is a lock that lets only one part of a program at a time into a section of code, like the single key to a one-person room."
+  ],
+  "segments": [
+    {
+      "from": 1,
+      "to": 13,
+      "title": "Why this file is separate",
+      "note": "The header comment gives the reason: the system calls are kept elsewhere (`winstore_windows.go`) so that the expensive part, what a failure costs you, can be tested on every platform, not only on Windows.\n\n`sync` supplies the mutex.",
+      "go": "The blank line between this comment and `import` means it is an ordinary comment about the file, not package documentation."
+    },
+    {
+      "from": 14,
+      "to": 22,
+      "title": "A failed Windows call",
+      "note": "Windows reports failures as a 32-bit number called a **status**. `statusError` keeps which operation failed (`op`) and that number, and prints it in hex, the way Microsoft documents these codes.",
+      "go": "Any type with an `Error() string` method is an `error`. `%08X` means hex, upper case, padded with zeros to 8 digits.",
+      "lines": {
+        "19": "`uint32` is a whole number without sign, 32 bits wide.",
+        "22": "For example `NCryptSignHash status 0x8010006B`."
+      }
+    },
+    {
+      "from": 23,
+      "to": 27,
+      "title": "Teaching errors.Is",
+      "note": "This method lets `errors.Is(err, ErrPIN)` answer yes when the status number means a wrong PIN. The error keeps its original number for diagnosis and also belongs to a named family.",
+      "go": "`errors.Is` walks an error and, at each step, calls the error's own `Is(target)` method if it has one. Defining `Is` is how you say \"I count as that sentinel\".",
+      "lines": {
+        "25": "Turn the number into one of the four named errors, or `nil`.",
+        "26": "A status nobody recognises gives `nil`, which matches no sentinel."
+      }
+    },
+    {
+      "from": 28,
+      "to": 38,
+      "title": "The PIN codes",
+      "note": "A lookup table from Windows numbers to the package's errors. The numbers come from the Windows header `winerror.h`; the names in comments are the official ones. `SCARD_...` codes come from the smart card system, `NTE_...` codes from Windows' cryptography layer, and `CHV` is smart card jargon for the PIN (card holder verification).",
+      "why": "The constants are written out as numbers because the Go package that names them only builds on Windows, and this file must build everywhere.",
+      "go": "One `case` may list several values separated by commas, even across several lines.",
+      "lines": {
+        "36": "Three different numbers all mean: the PIN was wrong.",
+        "37": "The card says its PIN is blocked."
+      }
+    },
+    {
+      "from": 39,
+      "to": 46,
+      "title": "No token there",
+      "note": "All the ways of saying \"the device is not available\": no card, card pulled out, no reader, or the Windows smart card service not running.",
+      "why": "These must not count against the PIN. If you unplug the token, plugging it back should not require restarting your program."
+    },
+    {
+      "from": 47,
+      "to": 55,
+      "title": "Somebody said cancel",
+      "note": "A person closed the PIN dialog, or the operation was cancelled. Also not a PIN failure. Anything not in the table returns `nil`: unknown.",
+      "lines": {
+        "50": "An **HRESULT** is another Windows number format; this one wraps the plain cancel code.",
+        "51": "The plain form of the same cancel code, written in decimal."
+      }
+    },
+    {
+      "from": 56,
+      "to": 62,
+      "title": "What a token key must do",
+      "note": "The three things the careful logic needs from the real key: accept a PIN, sign, and close. Windows provides one implementation; the tests provide a fake that counts attempts.",
+      "why": "This small interface is the seam that makes PIN safety testable without any hardware.",
+      "go": "A lower-case interface is private to the package.",
+      "lines": {
+        "59": "Give the token its PIN.",
+        "60": "Sign a digest with the key on the token.",
+        "61": "Release the handle."
+      }
+    },
+    {
+      "from": 63,
+      "to": 74,
+      "title": "The tokenSigner's memory",
+      "note": "`cert` and `pin` are set once. The other three fields change while it runs, so they are guarded by the mutex `mu`: the open key (`nil` after closing), whether the PIN has already been accepted, and `latched`.\n\n**Latched** works like a tripped circuit breaker: once an error is stored there, every later call returns it without going near the token.",
+      "go": "`sync.Mutex` needs no setup: its zero value is an unlocked lock. Placing fields right under `mu` is a common Go habit to show what it protects.",
+      "lines": {
+        "71": "`nil` means closed.",
+        "72": "True once the token has accepted the PIN.",
+        "73": "`error` is nil until something dangerous happens."
+      }
+    },
+    {
+      "from": 75,
+      "to": 86,
+      "title": "Certificate and Close",
+      "note": "The certificate is public and never changes, so it needs no lock. `Close` releases the key once; setting it to `nil` makes a second `Close` harmless.",
+      "go": "`Lock` then `defer Unlock` is the standard pair: the lock is released however the function ends.",
+      "lines": {
+        "79": "Waits if a signature is in progress, so the key is not pulled away mid-use.",
+        "82": "Release what Windows holds.",
+        "83": "Marks the signer as closed."
+      }
+    },
+    {
+      "from": 87,
+      "to": 98,
+      "title": "Refuse early",
+      "note": "Before doing anything: if the breaker tripped, repeat the same error. If closed, say so. If the caller's context is already cancelled, stop.",
+      "why": "Holding the lock across the whole call means twenty goroutines cannot all try a wrong PIN at the same moment: the first fails and latches, the other nineteen see the latch.",
+      "go": "A `switch` with nothing after it is a tidy chain of if / else-if: the first `case` that is true runs. A **goroutine** is Go's lightweight thread.",
+      "lines": {
+        "89": "One signature at a time.",
+        "93": "The breaker tripped earlier: same answer again.",
+        "96": "`ctx.Err()` is non-nil once the context was cancelled or timed out."
+      }
+    },
+    {
+      "from": 99,
+      "to": 107,
+      "title": "Check the caller's mistakes first",
+      "note": "Only the common hash functions are allowed, and the digest must have exactly the right length for its hash (SHA-256 gives 32 bytes).",
+      "why": "A programming mistake would fail at the token, and that failure could look like a wrong PIN and latch the signer. So it is rejected here, before the token is involved.",
+      "go": "`h.Size()` is the digest length in bytes for hash `h`.",
+      "lines": {
+        "101": "These four are accepted; the empty case body simply moves on.",
+        "105": "A wrong size means the caller made a mistake."
+      }
+    },
+    {
+      "from": 108,
+      "to": 120,
+      "title": "Set the PIN once, then sign",
+      "note": "If a PIN was configured and not yet accepted, give it to the key first. Once accepted it is remembered and not sent again. Then sign. Any failure in either step goes through `failed`.",
+      "lines": {
+        "108": "Only when there is a PIN and it has not been accepted yet.",
+        "110": "Every failure is judged by `failed`.",
+        "112": "Only reached after success, so a PIN that failed is never marked as accepted.",
+        "114": "The one place where the private key is actually used.",
+        "116": "Same judgement for signing failures."
+      }
+    },
+    {
+      "from": 121,
+      "to": 131,
+      "title": "Decide whether to latch",
+      "note": "Two cases trip the breaker. First: the error says wrong PIN or blocked. Second: we supplied a PIN, and the failure is neither \"token missing\" nor \"cancelled\". We cannot rule out that it was the PIN, so we treat it as one: the error is relabelled `ErrPIN` and latched.\n\nWithout a configured PIN, an unknown failure does not latch: a person types the PIN into the token's own dialog, so the program is not the one guessing.",
+      "watch": "The default is pessimistic on purpose. A harmless unknown error with a stored PIN will block this signer until you create a new one, which is far cheaper than a locked token.",
+      "go": "`fmt.Errorf(\"%w: %w\", a, b)` wraps **two** errors at once, so `errors.Is` finds both `ErrPIN` and the original cause.",
+      "lines": {
+        "124": "The status itself says it was the PIN.",
+        "125": "Trip the breaker.",
+        "126": "A supplied PIN and a failure that is not clearly something else.",
+        "127": "The original error stays inside, so nothing is lost for diagnosis.",
+        "128": "Latched too."
+      }
+    }
+  ],
+  "quiz": [
+    {
+      "q": "A PIN is configured and signing fails with a status the table does not know. What happens?",
+      "options": [
+        "It is retried a few times",
+        "It is returned as it is and the next call tries again",
+        "It is reported as `ErrPIN` as well, and the signer never uses the key again",
+        "The token is reset"
+      ],
+      "answer": 2,
+      "why": "It might have been the PIN, and guessing wrong repeatedly would lock the token."
+    },
+    {
+      "q": "The token was unplugged, so signing fails with `ErrNoToken`. Is the signer latched?",
+      "options": [
+        "No, a later call may try again",
+        "Yes, every failure latches",
+        "Only if no PIN was configured",
+        "Yes, until the computer restarts"
+      ],
+      "answer": 0,
+      "why": "A missing device says nothing about the PIN, so there is no attempt to protect."
+    },
+    {
+      "q": "Why is the digest length checked before the key is touched?",
+      "options": [
+        "To make signing faster",
+        "So a programming mistake cannot be mistaken for a PIN failure",
+        "Because tokens cannot count bytes",
+        "To support more hash functions"
+      ],
+      "answer": 1,
+      "why": "A failure at the token with a PIN set would latch the signer as `ErrPIN`."
+    }
+  ],
+  "try": "Watch a fake token count how often its PIN is tried, with 20 callers at once: `go test ./signer -run TestTokenSigner -v`"
+}

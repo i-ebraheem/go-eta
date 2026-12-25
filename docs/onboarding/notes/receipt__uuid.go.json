@@ -1,0 +1,44 @@
+{
+ "path": "receipt/uuid.go",
+ "title": "The receipt's fingerprint and its QR text",
+ "summary": "A receipt is not signed. Its identity is a `uuid` computed from its own content, and the printed QR code carries that uuid. This file holds both computations. `Build` calls `UUID`; your application calls `QR` when printing.",
+ "before": [
+  "A **hash** or **digest** is a short fixed-size fingerprint of some text: change one character and the fingerprint changes completely.",
+  "**SHA-256** is the hash used here; written in **hex** (digits 0-9 and a-f) it is 64 characters long.",
+  "**Canonical text** is one agreed way to write a document as a string, so two programs hashing the same receipt get the same result."
+ ],
+ "segments": [
+  {"from": 1, "to": 11, "title": "Imports",
+   "note": "`crypto/sha256` computes the hash and `encoding/hex` writes it as text. Both come with Go.",
+   "go": "`import (...)` lists packages. The one ending in `go-eta` is the root package of this module, referred to as `eta`."},
+  {"from": 12, "to": 20, "title": "Blank the uuid, then write JSON",
+   "note": "The uuid cannot be part of its own fingerprint, so it is hashed as an empty string. The work is done on a copy, so the document you passed in is not changed.",
+   "watch": "The empty field is still there: its name is part of the text being hashed, unless a quirk says otherwise.",
+   "go": "`d := *doc` copies the whole struct the pointer points at. The copy is shallow (lists inside are shared), which is safe because only a plain string field is changed. `(string, error)` means the function returns a result and possibly an error.",
+   "lines": {"16": "Empty the uuid on the copy.", "17": "The same `Marshal` that produces the bytes sent to ETA."}},
+  {"from": 21, "to": 27, "title": "Make the canonical text",
+   "note": "`eta.Serialize` turns the JSON into ETA's canonical text: names in capitals and quoted, values quoted and copied exactly as written, no punctuation between them. It starts like `\"HEADER\"\"DATETIMEISSUED\"\"2026-01-02T03:04:05Z\"\"RECEIPTNUMBER\"\"R-1\"\"UUID\"\"\"`.",
+   "why": "With `OmitEmptyUUIDFromHash` the pair `\"UUID\"\"\"` is cut out. Nothing has been checked against the real ETA, so this switch lets you try the other reading without a new release.",
+   "go": "Text between backquotes is a **raw string**: quotes inside it need no escaping. `strings.Replace(s, old, new, 1)` replaces only the first match.",
+   "lines": {"26": "First match only: the header comes first in the document."}},
+  {"from": 28, "to": 35, "title": "Hash it",
+   "note": "Hash the canonical text, write the 32 bytes as 64 hex characters, and optionally capitalise them.",
+   "go": "`sha256.Sum256` takes bytes, so `[]byte(text)` converts the string. It returns a fixed array of 32 bytes, and `sum[:]` views it as a slice, which is what `hex.EncodeToString` expects."},
+  {"from": 36, "to": 43, "title": "QR: the time format",
+   "note": "The QR code on a paper receipt holds a web address into ETA's portal. `QR` returns that text; drawing the picture is up to you. By default the time has no seconds, as in the SDK's example.",
+   "go": "Go writes date formats as an example of one fixed moment: `2006-01-02T15:04:05Z` means year, month, day, hour, minute, second. Leaving out `:05` leaves out seconds."},
+  {"from": 44, "to": 49, "title": "Total with three decimals, then assemble",
+   "note": "The total is rounded to 3 places and padded with zeros: `34.2` becomes `34.200`, `5` becomes `5.000`. The result looks like `.../receipts/search/<uuid>/share/2026-01-02T03:04Z#Total:34.200,IssuerRIN:123456789`. The **RIN** is the seller's registration number.",
+   "go": "`strings.Cut(sum, \".\")` splits at the first dot into two parts; the third value, ignored with `_`, says whether a dot was found. `(frac + \"000\")[:3]` adds zeros and keeps three characters. `TrimRight(portal, \"/\")` avoids a double slash.",
+   "lines": {"47": "`issuedAt.UTC()` converts to universal time first, whatever zone you passed."}}
+ ],
+ "quiz": [
+  {"q": "Why is the header uuid emptied before hashing?",
+   "options": ["To save bytes in the request", "ETA fills it in later", "A value cannot be part of the fingerprint that produces it", "So that two different receipts share a uuid"], "answer": 2,
+   "why": "The uuid is the result of the hash, so it cannot also be an input."},
+  {"q": "You change one letter of an item description after computing the uuid. What happens to the uuid?",
+   "options": ["A newly computed one is completely different", "Nothing, only amounts are hashed", "Only its last character changes", "`UUID` returns an error"], "answer": 0,
+   "why": "The whole document is in the canonical text, and any change gives a different SHA-256."}
+ ],
+ "try": "Run `go test ./receipt -run 'TestUUIDAndQuirks|TestQR' -v`, then read `TestQR` to see the exact address text, including one taken from the SDK's FAQ."
+}

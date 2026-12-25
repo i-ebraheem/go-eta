@@ -1,0 +1,38 @@
+{
+"path": "amount_test.go",
+"title": "Proving the money type",
+"summary": "Automated checks for `Amount`: what text it accepts, how it rounds, how it behaves at the limits, and how it reads and writes JSON. It is also the quickest way to see the type in use.",
+"before": [
+  "A **test** is a function that runs your code and complains when the result is wrong.",
+  "Go runs any `TestXxx` function in a file ending `_test.go` when you type `go test`."
+],
+"segments": [
+ {"from": 1, "to": 14, "title": "Setup",
+  "note": "The package is `eta_test`, not `eta`: these tests can only use what is public, exactly like your application. `amt` is a short alias for `MustAmount`, and `maxText` is the largest Amount written out.",
+  "go": "The `_test` suffix on a package name is allowed only in test files. `testing` is the standard test library."},
+ {"from": 15, "to": 27, "title": "Good input and its rounding",
+  "note": "A table of input text and the text expected back. It includes ties in both signs, exponent notation and both ends of the range.",
+  "go": "`map[string]string{...}` is a lookup table, here used as a list of cases. `t.Errorf` records a failure and carries on.",
+  "lines": {"19": "Halfway cases round away from zero.", "21": "The extremes must survive a round trip."}},
+ {"from": 28, "to": 34, "title": "Input that must be refused",
+  "note": "Empty text, bare signs, a comma as decimal mark, spaces, words, huge exponents and values one unit past the limit.",
+  "why": "Each is something a form, file or attacker could send; silently accepting one would put a wrong figure in a tax document."},
+ {"from": 35, "to": 54, "title": "From float and int",
+  "note": "Floats convert through their printed digits, so `1.000005` rounds up as you would expect. NaN, infinities and huge values fail, and `AmountFromInt` turns out-of-range numbers invalid."},
+ {"from": 55, "to": 82, "title": "Arithmetic",
+  "note": "First the zero value is checked to be a real 0. Then a small helper compares each operation's printed result. The last two cases have a middle product too large for `int64` while the answer fits.",
+  "go": "`check := func(...)` is a local helper. `t.Helper()` makes a failure point at the line that called it.",
+  "lines": {"78": "Proves `Percent` rounds only once."}},
+ {"from": 83, "to": 109, "title": "Overflow stays broken",
+  "note": "Every way of going out of range must give an invalid value. Then more arithmetic is applied to it, it must stay invalid, refuse to become JSON, and print as `invalid`.",
+  "why": "This is the promise that lets calling code check validity just once."},
+ {"from": 110, "to": 113, "title": "Comparing",
+  "note": "A quick check of `Cmp` and `Sign`."},
+ {"from": 114, "to": 131, "title": "JSON in and out",
+  "note": "A number and a quoted number are both read, `null` leaves the old value, and output is a bare number. Non-numbers and `1e300` are refused.",
+  "go": "`struct{ A, B, C eta.Amount }` declares an anonymous struct. `t.Fatal` stops the test at once, for when continuing makes no sense.",
+  "lines": {"118": "Field `C` was set to 7 beforehand, and the `null` keeps it."}}
+],
+"quiz": [],
+"try": "Run them verbosely: `go test -run TestAmount -v .`"
+}

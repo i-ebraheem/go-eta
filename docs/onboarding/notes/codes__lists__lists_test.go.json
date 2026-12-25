@@ -1,0 +1,30 @@
+{
+ "path": "codes/lists/lists_test.go",
+ "title": "Guarding the downloaded data",
+ "summary": "Tests that the embedded lists have the expected number of entries, that lookups work, that subtypes link to real tax types, that callers cannot damage the cache, and that the files are byte for byte what was downloaded.",
+ "before": [
+  "A **SHA-256 hash** (or digest) is a fingerprint of some bytes: change one byte and the fingerprint changes."
+ ],
+ "segments": [
+  {"from": 1, "to": 15, "title": "Setup and the SOURCE file",
+   "note": "This test is inside package `lists`, so it can reach private things such as `files`. It embeds `data/SOURCE` as a string.",
+   "go": "`_ \"embed\"` imports a package only for its effect, here to allow `//go:embed` on a plain string."},
+  {"from": 16, "to": 27, "title": "All lists in one map",
+   "note": "A helper that returns every list keyed by its file name, turning subtypes into plain entries so one loop can check them all."},
+  {"from": 28, "to": 52, "title": "Counts, clean codes, duplicates",
+   "note": "Fixed counts (for example 56 subtypes and 251 countries), no empty or space padded codes, every entry has an English name, and the only duplicate allowed is `ST` in the units.",
+   "why": "A refreshed download that changes something should make a person look, not slip through."},
+  {"from": 53, "to": 87, "title": "Lookups",
+   "note": "A table of code and expected name, including the traps: `KGM` is Kilogram, `KG` is Keg, `ST` gives the ton. Then two VAT subtypes, the Arabic name of Egypt (`مصر` means Egypt), and that `ea` in lower case and an unknown code are not found.",
+   "go": "A slice of anonymous structs with a function field is the usual table of test cases."},
+  {"from": 88, "to": 107, "title": "Every subtype has a parent",
+   "note": "Every tax type has at least one subtype, and the per type counts add up to the total, so no subtype points to a missing type."},
+  {"from": 108, "to": 119, "title": "Copies stay copies",
+   "note": "Vandalises the returned slices and checks that a fresh call is unchanged."},
+  {"from": 120, "to": 136, "title": "The bytes are the downloaded bytes",
+   "note": "The files use Windows line endings (`\\r\\n`); finding none would mean something converted them. Then each file's SHA-256 must appear next to its name in `SOURCE`.",
+   "why": "It catches a hand edit or an editor or Git setting that rewrites the data."}
+ ],
+ "quiz": [],
+ "try": "`go test ./codes/lists -v`. To see one fingerprint yourself: `sha256sum codes/lists/data/TaxTypes.json` and compare with `codes/lists/data/SOURCE`."
+}

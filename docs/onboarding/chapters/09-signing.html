@@ -1,0 +1,195 @@
+<!-- {"id":"signing","title":"The seal: signing","minutes":18,"line":"invoice"} -->
+<section class="chapter" id="ch-signing" data-line="invoice">
+<h1>The seal</h1>
+<p class="lede">A signature says two things: who made this, and that not one meaningful character has changed since. Here is what go-eta actually builds, how it can fail, and why a wrong PIN is taken so seriously.</p>
+
+<h2>The words</h2>
+<dl class="kv">
+<dt>Private key</dt><dd>a secret number. Whoever holds it can sign as the company.</dd>
+<dt><button type="button" class="term" data-term="certificate">Certificate</button></dt><dd>a public card that says "this public key belongs to this company", with a start and end date.</dd>
+<dt><button type="button" class="term" data-term="digest">Digest</button></dt><dd>the fingerprint of some bytes. The key signs a digest, not the whole document.</dd>
+<dt><button type="button" class="term" data-term="der">DER</button></dt><dd>a strict binary way to write structured data, with one encoding per value.</dd>
+<dt><button type="button" class="term" data-term="cms">CMS</button></dt><dd>the standard envelope for a signature and what goes with it.</dd>
+<dt><button type="button" class="term" data-term="cades-bes">CAdES-BES</button></dt><dd>a profile of CMS that also binds the signer's certificate and the signing time into what is signed. ETA asks for this.</dd>
+</dl>
+
+<h2>Open the layers</h2>
+<p>The <code>signatures[0].value</code> string is base64 of these nested layers. The signature is <b>detached</b>: the document itself is not inside. Open them one by one.</p>
+<div class="layers">
+<details class="l1" open><summary>ContentInfo: "this is signed data"</summary>
+<details class="l2"><summary>SignedData, version 3</summary>
+<p>Names the digest algorithm (SHA-256) and the content type, <code>id-digestedData</code>, with <b>no content</b>. go-eta follows ETA's reference signer in that choice (<a class="src" href="#/read/cades/cades.go?L=43">cades/cades.go:43</a>).</p>
+<details class="l3"><summary>Certificates: exactly one</summary><p>The signer's own certificate, no chain of authorities (<a class="src" href="#/read/cades/cades.go?L=202">cades/cades.go:202</a>). In a test run with a 2048-bit test certificate it was 836 of the signature's 1568 bytes.</p></details>
+<details class="l3"><summary>SignerInfo: one signer</summary>
+<p>Who: the certificate's issuer and serial number. How: digest SHA-256, signature algorithm rsaEncryption (or sha256WithRSAEncryption if you ask).</p>
+<details class="l4"><summary>Signed attributes: what is really signed</summary>
+<ul><li><b>content-type</b></li><li><b>signing-time</b>, to the second</li><li><b>message-digest</b>: SHA-256 of the canonical text of the document</li><li><b>signing-certificate-v2</b>: SHA-256 of the certificate, with its issuer and serial</li></ul>
+<p>The key signs the SHA-256 of these four, sorted and encoded as a set. So the signature covers the document only through the message-digest attribute.</p></details>
+<details class="l4"><summary>Signature</summary><p>The bytes returned by the key. go-eta verifies them against the certificate before using them (<a class="src" href="#/read/cades/cades.go?L=191">cades/cades.go:191</a>).</p></details>
+</details></details></details>
+</div>
+<figure class="snip"><figcaption><a class="src" href="#/read/cades/cades.go?L=155">cades/cades.go, lines 155 to 163</a></figcaption><pre class="code" data-src="cades/cades.go" data-from="155" data-to="163" tabindex="0"><code>	attrs := []struct {
+		oid asn1.ObjectIdentifier
+		val any
+	}{
+		{oidAttrContentType, oidDigestedData},
+		{oidAttrSigningTime, now.UTC().Truncate(time.Second)},
+		{oidAttrMessageDigest, msgDigest[:]},
+		{oidAttrSigningCertV2, asn1.RawValue{FullBytes: scv2}},
+	}</code></pre></figure>
+
+<h2>Tamper with it</h2>
+<p>Pick something to change after signing and see which check in <a class="src" href="#/read/cades/cades.go?L=258">cades.Verify</a> catches it. The failure messages are what the Go code printed when exactly this was done to a signature made with a test certificate.</p>
+<figure class="diagram">
+<div class="row tamper" role="group" aria-label="What to change">
+<button type="button" class="btn ghost small" data-t="none">Nothing</button>
+<button type="button" class="btn ghost small" data-t="space">Re-indent the JSON</button>
+<button type="button" class="btn ghost small" data-t="price">Change a price</button>
+<button type="button" class="btn ghost small" data-t="cert">Alter the certificate</button>
+<button type="button" class="btn ghost small" data-t="time">Alter the signing time</button>
+<button type="button" class="btn ghost small" data-t="sig">Alter the signature</button>
+</div>
+<ol class="checks"></ol>
+<p class="verdict" aria-live="polite"></p>
+</figure>
+<div class="callout warn"><p><code>Verify</code> does <b>not</b> judge whether the certificate is in date or who issued it. <code>invoice.Sign</code> checks the dates before touching the key (<a class="src" href="#/read/invoice/sign.go?L=66">invoice/sign.go:66</a>). Whether ETA accepts the signature at all has not been tried against the real service.</p></div>
+
+<h2>Where the key lives</h2>
+<p>A <a class="src" href="#/read/signer/signer.go?L=30">Signer</a> only needs to hand out its certificate and sign a digest. Two exist: a <code>.pfx</code> file with a password, on any system, and a key on a <button type="button" class="term" data-term="usb-token">USB token</button> or smart card through the Windows certificate store. The Windows one has only been compile-checked. When you name the certificate by its subject and several match, it takes the currently valid one that expires last (<a class="src" href="#/read/signer/select.go?L=15">signer/select.go:15</a>).</p>
+
+<h2>The PIN latch</h2>
+<p>A token is opened with a <button type="button" class="term" data-term="pin">PIN</button> and, like a bank card, <b>locks after a few wrong tries</b>. Now imagine a background job with a wrong stored PIN and 500 invoices waiting. It would lock the token in seconds. So the token signer <b>latches</b>: after one failure that was, or may have been, the PIN, it never touches the key again.</p>
+<figure class="diagram">
+<div class="row" role="group" aria-label="What the token says next">
+<button type="button" class="btn ghost small" data-f="ok">PIN is right</button>
+<button type="button" class="btn ghost small" data-f="pin">Wrong PIN</button>
+<button type="button" class="btn ghost small" data-f="odd">Unclear failure</button>
+<button type="button" class="btn ghost small" data-f="gone">Token unplugged</button>
+<button type="button" class="btn ghost small" data-f="cancel">Cancelled</button>
+</div>
+<div class="row"><button type="button" class="btn small" data-a="sign">Sign 1 invoice</button><button type="button" class="btn ghost small" data-a="reset">New signer and token</button><label class="note"><input type="checkbox" data-a="latch" checked> with the latch</label></div>
+<div class="token"><span class="note">Tries left on this example token</span><span class="pips" aria-hidden="true"></span></div>
+<p class="say" aria-live="polite"></p>
+</figure>
+<figure class="snip"><figcaption><a class="src" href="#/read/signer/token.go?L=121">signer/token.go, lines 121 to 132</a></figcaption><pre class="code" data-src="signer/token.go" data-from="121" data-to="132" tabindex="0"><code>// failed latches the signer when err is, or may be, about the PIN.
+func (s *tokenSigner) failed(err error) error {
+	switch {
+	case errors.Is(err, ErrPIN) || errors.Is(err, ErrPINBlocked):
+		s.latched = err
+	case s.pin != "" &amp;&amp; !errors.Is(err, ErrNoToken) &amp;&amp; !errors.Is(err, ErrCancelled):
+		err = fmt.Errorf("%w: %w", ErrPIN, err)
+		s.latched = err
+	}
+	return err
+}
+</code></pre></figure>
+<p>Note the middle case: <em>with a PIN supplied</em>, any failure that is not clearly a missing token or a cancellation is treated as a PIN failure. Guessing wrong the cautious way costs one restart. Guessing wrong the other way costs a locked token.</p>
+<p>The queue plays along: a signer problem is a problem of every row, so <code>Prepare</code> wraps it in <code>queue.Hold</code> (<a class="src" href="#/read/queue/queue.go?L=54">queue/queue.go:54</a>) and the pass prepares no other row.</p>
+</section>
+<style>
+#ch-signing a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-signing figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-signing figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-signing figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-signing .diagram svg{width:100%;overflow:visible}
+#ch-signing .diagram svg text{fill:var(--ink)}
+#ch-signing .diagram svg .dim{fill:var(--ink-2)}
+#ch-signing .diagram svg .mono{font-family:var(--font-mono)}
+#ch-signing .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-signing .row.tight{margin:0}
+#ch-signing .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-signing .note{font-size:.9rem;color:var(--ink-2)}
+#ch-signing .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-signing details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-signing summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-signing details[open]>summary{margin-bottom:10px}
+
+#ch-signing .layers details{border-left:8px solid var(--c,var(--line));margin:8px 0 4px;padding:8px 10px}
+#ch-signing .l1{--c:var(--l-invoice)}#ch-signing .l2{--c:var(--l-core)}#ch-signing .l3{--c:var(--l-receipt)}#ch-signing .l4{--c:var(--l-queue)}
+#ch-signing .layers ul{padding-left:1.2em}
+#ch-signing .checks{list-style:none;padding:0;margin:0 0 10px}
+#ch-signing .checks li{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--rule)}
+#ch-signing .checks b{flex:0 0 5.6em;font:700 .75rem var(--font-mono);border:2px solid var(--c);border-radius:999px;text-align:center;padding:1px 0}
+#ch-signing .checks li.ok{--c:var(--good)}#ch-signing .checks li.no{--c:var(--bad)}#ch-signing .checks li.skip{--c:var(--rule);color:var(--ink-2)}
+#ch-signing .checks li.no b{background:var(--bad-soft)}
+#ch-signing .verdict{font-weight:750;margin:0}
+#ch-signing .token{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+#ch-signing .pips{display:flex;gap:6px}
+#ch-signing .pips i{width:22px;height:22px;border-radius:50%;border:4px solid var(--good);background:var(--good)}
+#ch-signing .pips i.used{background:var(--surface);border-color:var(--bad)}
+#ch-signing .say{min-height:4.8em;margin:0}
+</style>
+<script>
+(()=>{
+const ID = 'signing';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+const CHECKS = ['the envelope parses and the signer\'s certificate is in it', 'content-type matches', 'message digest equals SHA-256 of the canonical text', 'certificate hash equals the signed one', 'signature over the signed attributes verifies'];
+/* which check fails (-1: none), and the message */
+const T = {
+  none: [-1, 'Verified. Nothing changed.'],
+  space: [-1, 'Still verifies. Spacing never enters the canonical text. Do not rely on this: go-eta sends the stored bytes unchanged.'],
+  price: [2, 'message digest mismatch'],
+  cert: [3, 'signing-certificate-v2 hash mismatch'],
+  time: [4, 'signature: crypto/rsa: verification error'],
+  sig: [4, 'signature: crypto/rsa: verification error'],
+};
+function init() {
+  const tabs = $$('[data-t]'), list = $('.checks'), verdict = $('.verdict');
+  const run = b => {
+    press(tabs, b);
+    const [bad, msg] = T[b.dataset.t];
+    list.innerHTML = CHECKS.map((c, i) => {
+      const k = bad < 0 || i < bad ? ['ok', 'passed'] : i === bad ? ['no', 'failed'] : ['skip', 'not run'];
+      return `<li class="${k[0]}"><b>${k[1]}</b><span>${c}</span></li>`;
+    }).join('');
+    verdict.textContent = bad < 0 ? msg : 'Verify returns: ' + msg;
+  };
+  tabs.forEach(b => on(b, 'click', () => run(b)));
+  run(tabs[0]);
+
+  const faults = $$('[data-f]'), pips = $('.pips'), say = $('.say'), latchBox = $('[data-a=latch]');
+  let fault = 'pin', tries = 3, latched = false;
+  const draw = () => { pips.innerHTML = [0, 1, 2].map(i => `<i class="${i >= tries ? 'used' : ''}"></i>`).join(''); };
+  const reset = () => { tries = 3; latched = false; draw(); say.textContent = 'A PIN is stored with the settings. Choose what happens, then sign.'; };
+  const choose = b => { press(faults, b); fault = b.dataset.f; };
+  faults.forEach(b => on(b, 'click', () => choose(b)));
+  on($('[data-a=sign]'), 'click', () => {
+    if (latched) { say.textContent = 'ErrPIN again, immediately. The signer is latched: the key was not touched and no try was spent.'; return; }
+    if (tries === 0) { say.textContent = 'ErrPINBlocked. The token is locked. Somebody has to unlock it.'; return; }
+    const latch = latchBox.checked;
+    if (fault === 'ok') say.textContent = 'Signed.';
+    else if (fault === 'gone') say.textContent = 'ErrNoToken. Not about the PIN: no latch, a later try is fine.';
+    else if (fault === 'cancel') say.textContent = 'ErrCancelled. Not about the PIN: no latch.';
+    else {
+      tries--;
+      latched = latch;
+      say.textContent = (fault === 'pin' ? 'ErrPIN: one try spent. ' : 'Unclear failure with a PIN supplied: counted as ErrPIN This example assumes it cost a try. ') +
+        (latch ? 'The signer latches.' : tries ? 'Without a latch the next invoice tries the same PIN again.' : 'That was the last try: the token is now locked.');
+    }
+    draw();
+  });
+  on($('[data-a=reset]'), 'click', reset);
+  choose(faults[1]);
+  reset();
+}
+})();
+</script>

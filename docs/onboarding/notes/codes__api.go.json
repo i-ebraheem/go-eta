@@ -1,0 +1,616 @@
+{
+ "path": "codes/api.go",
+ "title": "Talking to ETA about item codes",
+ "summary": "This file holds every call of the `codes` package that goes over the network: registering new EGS codes, asking to reuse someone else's code, updating requests and codes, and searching. A large part of it is defensive reading of answers, because ETA's documentation gives no sample answers and a success status can still carry a refusal.",
+ "before": [
+  "`eta.Client` is the object that signs in to ETA and sends requests; `c.Do(ctx, method, path, body, out)` sends `body` and decodes a successful answer into `out`.",
+  "JSON is the text format used by the API; a Go struct is turned into JSON by **marshaling** and back by **unmarshaling**.",
+  "HTTP status 200 means the request was handled, not necessarily that ETA agreed to everything in it.",
+  "All of this is tested against fake servers only, never the real ETA."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 14,
+   "title": "Standard imports",
+   "note": "The tools from Go's standard library: `net/http` and `net/url` for web requests and addresses, `encoding/json` for the data format, `context` for cancelling a request.",
+   "go": "`package codes` matches `codes.go`: all files of a folder form one package and share their private names."
+  },
+  {
+   "from": 15,
+   "to": 22,
+   "title": "The root package and the two paths",
+   "note": "`eta` supplies the client and error types. A **path** is the part of a web address after the server name. All these calls live under `/api/v1.0/codetypes`, and new registrations under `.../requests/codes`.",
+   "go": "A constant can be built from other constants with `+`."
+  },
+  {
+   "from": 23,
+   "to": 30,
+   "title": "NewCode: what you fill in (names)",
+   "note": "`NewCode` is the friendly form of one EGS code you want registered. `ParentCode` is the **GPC brick**: GPC is GS1's product classification tree and a brick is its level 4, the category your item sits under. `ItemCode` is your own full code, usually built with `NewEGSCode`. You give an English and an Arabic name.",
+   "go": "A `struct` groups named fields into one value.",
+   "lines": {
+    "26": "Used when creating. Empty means EGS.",
+    "27": "The category the new code belongs under."
+   }
+  },
+  {
+   "from": 31,
+   "to": 38,
+   "title": "NewCode: dates and optional fields",
+   "note": "`ActiveFrom` says when the code becomes usable; `ActiveTo` when it stops, and may be left empty. The rest is optional text and a related code.",
+   "go": "The **zero value** of a type is what you get when you set nothing: an empty string, or for `time.Time` a value whose `IsZero()` is true."
+  },
+  {
+   "from": 39,
+   "to": 52,
+   "title": "wireCode: the shape that is actually sent",
+   "note": "**Wire format** means the bytes as they travel. This private struct has the same information with the exact JSON names ETA uses and with dates already as text. Keeping it apart from `NewCode` lets callers work with real `time.Time` values.",
+   "go": "The backquoted text after a field is a **struct tag**. `json:\"codeName\"` sets the JSON name. `omitempty` leaves the field out when it is empty.",
+   "lines": {
+    "40": "Left out when empty, as happens in an update.",
+    "46": "No end date means the key is not sent at all."
+   }
+  },
+  {
+   "from": 53,
+   "to": 58,
+   "title": "From friendly to wire",
+   "note": "Copies each field across and turns the two dates into text.",
+   "go": "`func (n NewCode) wire()` is a **method**: a function attached to a type, called as `n.wire()`. `wireCode{a, b, ...}` without field names fills the struct **in declaration order**.",
+   "watch": "Because the fields are filled by position, reordering `wireCode` without reordering this line could silently swap two strings."
+  },
+  {
+   "from": 59,
+   "to": 65,
+   "title": "Dates as ETA expects them",
+   "note": "Converts to **UTC** (the world reference clock, no time zone offset) and formats to the second with a final `Z`. An unset time becomes an empty string, so `omitempty` can drop it.",
+   "go": "Go formats dates by example: the layout `2006-01-02T15:04:05Z` shows how one particular reference moment would look."
+  },
+  {
+   "from": 66,
+   "to": 73,
+   "title": "check: the required fields",
+   "note": "`check` adds the problems of one code to a list it was given. The `prefix` such as `items[1].` tells the user which of many items is wrong. First it requires the parent code, item code and both names to be more than spaces.",
+   "go": "`[][2]string{{...}}` is a list of pairs, a compact table to loop over. `range` gives an index and a value; `_` drops the index.",
+   "lines": {
+    "71": "`prefix+f[0]` builds a path such as `items[1].codeNameAr`."
+   }
+  },
+  {
+   "from": 74,
+   "to": 78,
+   "title": "check: the shape of an EGS code",
+   "note": "For EGS items only, the item code must parse as `EG-<RIN>-<internal code>`. A blank one is skipped here because it was already reported as missing.",
+   "go": "`if _, _, err := ...; err != nil` declares `err` just for this `if`."
+  },
+  {
+   "from": 79,
+   "to": 87,
+   "title": "check: the dates",
+   "note": "A start date is required. An end date, when given, must be after the start. The function returns the grown list.",
+   "lines": {
+    "82": "Equal dates are refused too, since `After` is strict."
+   }
+  },
+  {
+   "from": 88,
+   "to": 95,
+   "title": "The answer to Create",
+   "note": "ETA says the call returns status 200 but documents no body. So the shapes this code reads are **assumptions**. `Raw` keeps the answer exactly as received, so you can look at it when reality differs.",
+   "go": "`json.RawMessage` is a piece of JSON kept as bytes, to be decoded later or not at all.",
+   "lines": {
+    "91": "-1 means unknown, which is different from zero accepted."
+   }
+  },
+  {
+   "from": 96,
+   "to": 103,
+   "title": "One refused item",
+   "note": "An item can be refused inside a successful answer, for example because it already exists. `Index` is its position in your list so you can point at the right row, and `Error` is ETA's error object."
+  },
+  {
+   "from": 104,
+   "to": 108,
+   "title": "ItemsError",
+   "note": "The error returned when some items were refused. Note the warning: items **not** listed may have been accepted, so resending the whole list blindly could register some twice.",
+   "go": "Any type with an `Error() string` method satisfies Go's `error` interface. Defining your own lets callers extract details with `errors.As`."
+  },
+  {
+   "from": 109,
+   "to": 118,
+   "title": "Turning refusals into one message",
+   "note": "Builds readable text for each refused item: ETA's code and message, followed by any nested details.",
+   "go": "`(e *ItemsError)` is a **pointer receiver**: the method works on a reference to the value. `make([]string, n)` creates a list of that length.",
+   "lines": {
+    "114": "Trim in case the message is empty.",
+    "117": "Each nested detail is appended after a semicolon."
+   }
+  },
+  {
+   "from": 119,
+   "to": 126,
+   "title": "Name the item and join",
+   "note": "If the item code is known it is put in front, then all parts are joined with a vertical bar.",
+   "lines": {
+    "124": "For example `ETA refused codes: EG-...-2: already registered`."
+   }
+  },
+  {
+   "from": 127,
+   "to": 136,
+   "title": "Create: the contract",
+   "note": "`Create` asks ETA to register codes. It is only a **request**: ETA staff must approve it before the code can appear on a document. Bad input comes back as `eta.FieldErrors` with nothing sent. Refusals inside a 200 answer give you **both** a result and an `*ItemsError`.",
+   "go": "`ctx context.Context` is by convention the first argument of anything that may block; cancelling it stops the request.",
+   "lines": {
+    "135": "An empty list is caught locally."
+   }
+  },
+  {
+   "from": 137,
+   "to": 153,
+   "title": "Create: validate every item first",
+   "note": "It builds the request body and validates all items before sending anything, so you get every problem in one go. An empty `CodeType` becomes EGS, and anything other than EGS or GS1 is refused.",
+   "go": "`req := struct{...}{...}` declares an unnamed struct type and fills it at once, handy for a shape used in one place. `for i, it := range items` gives a **copy** in `it`, so changing it does not touch your slice.",
+   "watch": "The format of the item code itself is only checked for EGS codes.",
+   "lines": {
+    "143": "Only the copy is changed.",
+    "148": "`fmt.Sprintf` fills the number into the prefix.",
+    "145": "A mistyped type such as `EG5` stops here, before anything is sent."
+   }
+  },
+  {
+   "from": 154,
+   "to": 161,
+   "title": "Create: send",
+   "note": "The body is marshaled to JSON once and sent with `POST`. The answer is taken raw so it can be examined.",
+   "go": "`&raw` passes the address of `raw` so `Do` can fill it.",
+   "lines": {
+    "159": "Network errors and non-2xx statuses end here."
+   }
+  },
+  {
+   "from": 162,
+   "to": 168,
+   "title": "Create: interpret",
+   "note": "`parseCreate` looks for refusals in the answer. If there are any you get the result and an `ItemsError` together.",
+   "go": "`&ItemsError{...}` creates a value and returns a pointer to it.",
+   "lines": {
+    "164": "A result and an error together: inspect both."
+   }
+  },
+  {
+   "from": 169,
+   "to": 177,
+   "title": "Reuse: borrowing a code",
+   "note": "Another taxpayer may already have registered the code you need. `Reuse` is your request to use it, with an optional comment."
+  },
+  {
+   "from": 178,
+   "to": 188,
+   "title": "RequestReuse: the contract",
+   "note": "Same pattern as `Create`: ETA staff approve, local validation first, refusals possible inside a 200."
+  },
+  {
+   "from": 189,
+   "to": 198,
+   "title": "The wire shape for reuse",
+   "note": "A type declared inside the function, because nothing else needs it. `asked` is a parallel list of `NewCode` values carrying only the item code, so the shared answer parser can name refused items.",
+   "watch": "The JSON name here is `codetype`, all lower case, while `Create` sends `codeType`. The test `codes/reuse_test.go` pins this spelling."
+  },
+  {
+   "from": 199,
+   "to": 211,
+   "title": "Validate each reuse item",
+   "note": "Empty type means EGS; any type other than EGS or GS1 is refused; the item code is required.",
+   "lines": {
+    "204": "The field path tells you which item.",
+    "209": "The wire struct is filled by position.",
+    "210": "Kept only for naming refusals."
+   }
+  },
+  {
+   "from": 212,
+   "to": 218,
+   "title": "Stop on bad input",
+   "note": "If anything was wrong, return it all without calling ETA. Otherwise turn the request into JSON."
+  },
+  {
+   "from": 219,
+   "to": 229,
+   "title": "Send with PUT and read the answer",
+   "note": "Like `Create`, but with the HTTP method `PUT` and the code usage path, and the same parser."
+  },
+  {
+   "from": 230,
+   "to": 240,
+   "title": "answer: every failure shape at once",
+   "note": "Since the real shape is unknown, one struct has a place for each plausible way a refusal could be written: a list of failed items, a wrapped `error` object, or an error written flat at the top level.",
+   "go": "`*int` is a pointer to a number. It is `nil` when the key is absent, which tells apart \"0 passed\" from \"not said\"."
+  },
+  {
+   "from": 241,
+   "to": 252,
+   "title": "Finding a top level error",
+   "note": "First try the wrapped `error` key. Otherwise accept a flat error, but only if `code` is a non-empty string **and** there is a message or details. That stops an unrelated field called `code` from looking like a failure.",
+   "lines": {
+    "243": "Wrapped form: `{\"error\": ...}`.",
+    "247": "Flat form: `{\"code\": ..., \"message\": ...}`.",
+    "250": "`false` means no error found."
+   }
+  },
+  {
+   "from": 253,
+   "to": 261,
+   "title": "detail: absent or a plain string",
+   "note": "Reads an error that may be an object or just a string. Nothing or `null` means no error. If it decodes as a string, that string is the message.",
+   "go": "`json.Unmarshal` returns an error when the JSON does not fit the target type, so trying one type after another is a way to probe the shape."
+  },
+  {
+   "from": 262,
+   "to": 268,
+   "title": "detail: an object, or something unknown",
+   "note": "Decode it as ETA's standard error object. If even that fails, keep the raw text as the message.",
+   "why": "An error in an unexpected shape must not be read as success.",
+   "lines": {
+    "264": "The raw JSON becomes the message."
+   }
+  },
+  {
+   "from": 269,
+   "to": 281,
+   "title": "parseCreate: the list shape",
+   "note": "Start with `PassedCount` at -1 (unknown). First guess: the answer is an array with one element per item. Each element is probed for `error` or `errors`.",
+   "go": "`continue` skips to the next loop turn.",
+   "lines": {
+    "270": "`Raw` is kept whatever happens next.",
+    "272": "Succeeds only if the answer is a JSON array (or `null`).",
+    "279": "An element that cannot be probed is skipped."
+   },
+   "watch": "An element whose `errors` is not an array cannot be probed, so it is skipped and counts as accepted."
+  },
+  {
+   "from": 282,
+   "to": 291,
+   "title": "parseCreate: collect from the list",
+   "note": "Only elements carrying an error count as failures. If an element does not say which item it is, but the list is as long as what you sent, its position identifies it.",
+   "lines": {
+    "284": "Positional matching only when lengths agree.",
+    "290": "List shape handled, done."
+   }
+  },
+  {
+   "from": 292,
+   "to": 304,
+   "title": "parseCreate: the object shape",
+   "note": "Second guess: one object with a count of passed items and a list of failed ones. If the answer is not readable at all, the result is returned with nothing marked as failed, which is what happens with an empty body.",
+   "lines": {
+    "297": "`*a.Passed` reads the number behind the pointer.",
+    "303": "Itemised failures are the most precise, so stop here."
+   },
+   "watch": "The same early return happens if any field has an unexpected type, for example a count sent as text. `Create` then reports no failures even if the answer also listed some. Look at `Raw` when in doubt."
+  },
+  {
+   "from": 305,
+   "to": 317,
+   "title": "parseCreate: errors that name no item",
+   "note": "With a single top level error, you know which item failed only if you sent just one; otherwise `Index` is -1. The last case is quieter: no error at all, but fewer items passed than you sent. That is reported as a failure too.",
+   "lines": {
+    "308": "One item sent, so it must be that one.",
+    "311": "A short count is not treated as success."
+   }
+  },
+  {
+   "from": 318,
+   "to": 331,
+   "title": "parseFailure: read one failed entry",
+   "note": "Decodes one entry with whatever keys it might have. If it is not even an object, its text becomes the error.",
+   "lines": {
+    "319": "-1 until the item is identified."
+   }
+  },
+  {
+   "from": 332,
+   "to": 344,
+   "title": "parseFailure: build the error detail",
+   "note": "Prefer the nested `error`; fall back to flat `code` and `message`. Add each element of `errors` as a detail. If all of that yields nothing, keep the raw text so there is always something to show.",
+   "go": "`var ok bool` is declared first so that `f.Error, ok = ...` can assign both with `=` (`:=` cannot assign to a struct field)."
+  },
+  {
+   "from": 345,
+   "to": 350,
+   "title": "Identify the item by index",
+   "note": "If ETA gave a sensible index (inside the list you sent), use it and fill in the item code if ETA left it out.",
+   "why": "The range check protects against a crash: indexing past the end of a Go list panics."
+  },
+  {
+   "from": 351,
+   "to": 361,
+   "title": "Or identify it by item code",
+   "note": "Otherwise, if ETA named the item code, search your list for it to find the position.",
+   "go": "`break` leaves the loop as soon as it is found."
+  },
+  {
+   "from": 362,
+   "to": 373,
+   "title": "put: shared by both updates",
+   "note": "Marshals a value and sends it with `PUT`. The answer is taken raw so it can be inspected even though the status was successful.",
+   "go": "`any` is a name for a value of any type."
+  },
+  {
+   "from": 374,
+   "to": 379,
+   "title": "put: an error inside a 200",
+   "note": "If the answer is not readable JSON for this struct (including empty), it counts as success. If it holds an error object, it is returned as an `*eta.APIError` with `Status` 200, so callers handle it like any other ETA error."
+  },
+  {
+   "from": 380,
+   "to": 389,
+   "title": "put: failed items",
+   "note": "A list of failed items becomes an `ItemsError`. Passing `nil` as the item list means positions cannot be matched, which is fine because an update is about one thing."
+  },
+  {
+   "from": 390,
+   "to": 403,
+   "title": "UpdateRequest: edit before approval",
+   "note": "Replaces the content of a request that ETA has not decided yet (state `Submitted`). It needs the request's ID and runs the same field checks as `Create`. The package leaves the state check to ETA; it does not look it up.",
+   "watch": "`n.CodeType` is cleared before checking, so the EGS format is checked and `omitempty` keeps the type out of the body.",
+   "go": "`strconv.FormatInt(id, 10)` writes the number in base 10 to put it in the path.",
+   "lines": {
+    "397": "`n` is a copy; your value is untouched.",
+    "398": "Assign and test in one `if`."
+   }
+  },
+  {
+   "from": 404,
+   "to": 412,
+   "title": "CodeUpdate: what may change",
+   "note": "For an approved code only the two descriptions, the end date and the linked code can be changed here. Fields left empty are not sent."
+  },
+  {
+   "from": 413,
+   "to": 421,
+   "title": "Update: path and something to do",
+   "note": "Builds the address of the code and refuses an update with nothing in it.",
+   "go": "`u == (CodeUpdate{})` compares the whole struct with its zero value. This works when all fields are comparable. The extra parentheses are needed inside an `if`."
+  },
+  {
+   "from": 422,
+   "to": 429,
+   "title": "Update: the body",
+   "note": "An inline struct gives ETA's longer names (`codeDescriptionPrimaryLang` is the English description, `Secondary` the Arabic one)."
+  },
+  {
+   "from": 430,
+   "to": 436,
+   "title": "codesPath",
+   "note": "Builds `/api/v1.0/codetypes/EGS/codes` or the GS1 equivalent.",
+   "why": "Only the two known values may enter the address, so a strange string cannot redirect the request elsewhere."
+  },
+  {
+   "from": 437,
+   "to": 450,
+   "title": "codePath: the address of one code",
+   "note": "Appends the item code, **escaped**: characters with a special meaning in a web address, such as `/` and `?`, are replaced by `%xx` sequences. `.` and `..` are refused, because in a path they mean \"this folder\" and \"the folder above\".",
+   "lines": {
+    "448": "`url.PathEscape` turns `a/b` into `a%2Fb`."
+   }
+  },
+  {
+   "from": 451,
+   "to": 459,
+   "title": "Page: one page of results",
+   "note": "Searches return results a **page** at a time. The documentation shows a bare array, and an object with `result` and `metadata` is accepted too. A bare array carries no totals, so they stay 0.",
+   "go": "`Page[T any]` is a **generic** type: `T` is filled in later, as in `Page[Request]`."
+  },
+  {
+   "from": 460,
+   "to": 466,
+   "title": "Custom decoding: the array case",
+   "note": "Defines how JSON becomes a `Page`. If the first non blank character is `[`, the whole thing is the item list.",
+   "go": "When a type has an `UnmarshalJSON` method, `encoding/json` calls it instead of doing its own decoding.",
+   "lines": {
+    "463": "Reset, so old content cannot survive."
+   }
+  },
+  {
+   "from": 467,
+   "to": 473,
+   "title": "The wrapped case's shape",
+   "note": "A temporary struct describing `{\"result\": [...], \"metadata\": {...}}`.",
+   "go": "`Result *[]T` is a pointer to a list: `nil` when the key is missing, non-nil even when the list is empty."
+  },
+  {
+   "from": 474,
+   "to": 483,
+   "title": "Reject anything else",
+   "note": "No `result` key means this is not a search answer, so it is an error.",
+   "why": "Otherwise an unexpected answer such as `{\"message\":\"x\"}` would look like \"no results\", and you might register a code that already exists.",
+   "lines": {
+    "478": "The test feeds `null` and a message object to prove this."
+   }
+  },
+  {
+   "from": 484,
+   "to": 496,
+   "title": "Fixed words for searching",
+   "note": "The exact strings ETA uses for request status, request type and sort direction. Use the constants to avoid typos.",
+   "lines": {
+    "491": "A request to reuse a code; spelled `Reusage` on the wire."
+   }
+  },
+  {
+   "from": 497,
+   "to": 505,
+   "title": "RequestsQuery: text and date filters",
+   "note": "**Query parameters** are the `?name=value` filters at the end of an address. These narrow down your own requests. A field you leave empty is not sent."
+  },
+  {
+   "from": 506,
+   "to": 513,
+   "title": "RequestsQuery: state and paging",
+   "note": "`Active` is a yes/no filter with a third state, \"do not filter\". `PageNo` and `PageSize` choose the page.",
+   "go": "`*bool` can be `nil` (not set), `true` or `false`. A plain `bool` could not say \"not set\"."
+  },
+  {
+   "from": 514,
+   "to": 520,
+   "title": "Taxpayer",
+   "note": "Who owns or requests a code: registration number and names."
+  },
+  {
+   "from": 521,
+   "to": 533,
+   "title": "Request: identity of the code",
+   "note": "One row of your request list. The tags give ETA's JSON names. The package keeps date fields as plain strings, exactly as ETA wrote them.",
+   "go": "`int64` is a 64 bit whole number."
+  },
+  {
+   "from": 534,
+   "to": 545,
+   "title": "Request: dates, state and parties",
+   "note": "When it was created, its active window, its status, and the two taxpayers involved. `Categorization` stays raw JSON because the SDK's description of it is ambiguous."
+  },
+  {
+   "from": 546,
+   "to": 557,
+   "title": "SearchMyRequests: build the filter",
+   "note": "Lists your code requests. ETA limits this to one call every 5 seconds. Each non-empty field is added to the query under ETA's parameter name.",
+   "go": "`query{}` creates an empty value of the small helper type defined at the end of the file."
+  },
+  {
+   "from": 558,
+   "to": 565,
+   "title": "SearchMyRequests: send it",
+   "note": "Adds the remaining filters, then fetches a `Page[Request]`.",
+   "watch": "The wire names are not the Go names: `OrderDirection` is sent as `OrderDirections`, `PageNo` as `Pn` and `PageSize` as `Ps`.",
+   "go": "`get[Page[Request]](...)` calls a generic function, choosing the type to decode into."
+  },
+  {
+   "from": 566,
+   "to": 574,
+   "title": "PublishedQuery: what to look for",
+   "note": "Filters for searching the published catalog: by the code itself, its parent, its ID, name, description or owner."
+  },
+  {
+   "from": 575,
+   "to": 583,
+   "title": "PublishedQuery: more filters and paging",
+   "note": "The parent level, activity window, catalog level and the page wanted."
+  },
+  {
+   "from": 584,
+   "to": 595,
+   "title": "PublishedCode: the code",
+   "note": "One search result. `PrimaryLang` in ETA's names is the English text, `SecondaryLang` the Arabic one."
+  },
+  {
+   "from": 596,
+   "to": 607,
+   "title": "PublishedCode: parent and level",
+   "note": "Where the code sits in the classification: its parent, catalog type and level, plus a linked code."
+  },
+  {
+   "from": 608,
+   "to": 614,
+   "title": "SearchPublished: choose the catalog",
+   "note": "Searches one catalog, EGS or GS1. ETA limits this to one call every 10 seconds. An unknown catalog is refused before any request."
+  },
+  {
+   "from": 615,
+   "to": 623,
+   "title": "SearchPublished: text filters",
+   "note": "Adds each filter. `num` sends only numbers above zero."
+  },
+  {
+   "from": 624,
+   "to": 632,
+   "title": "SearchPublished: the rest",
+   "note": "Flags, dates and paging, then the request.",
+   "lines": {
+    "624": "`OnlyActive=false` is sent when you set it to false; `nil` sends nothing."
+   }
+  },
+  {
+   "from": 633,
+   "to": 646,
+   "title": "CodeDetails: the code itself",
+   "note": "The answer for a single code. The names differ from those of the search result (`codeName` here, `codeNamePrimaryLang` there). That difference comes from ETA's SDK, which is why there are two structs."
+  },
+  {
+   "from": 647,
+   "to": 660,
+   "title": "CodeDetails: its parent",
+   "note": "Information about the category above the code."
+  },
+  {
+   "from": 661,
+   "to": 674,
+   "title": "Get one code",
+   "note": "Fetches one published code. An unknown code is expected to give an `*eta.APIError` of kind `eta.KindNotFound`, but the SDK does not promise that. A successful answer with nothing recognisable in it is turned into an error.",
+   "go": "`*d` reads the struct behind the pointer; comparing it with `CodeDetails{}` asks whether every field is still empty.",
+   "lines": {
+    "669": "Guards against returning a blank record as if it were real."
+   }
+  },
+  {
+   "from": 675,
+   "to": 682,
+   "title": "get: fetch and decode",
+   "note": "One helper for all reading calls: send a `GET` with no body and decode into a new value of the requested type.",
+   "go": "`func get[T any]` is a **generic function**. `var out T` creates the zero value of whatever `T` is."
+  },
+  {
+   "from": 683,
+   "to": 696,
+   "title": "query: add only what was set",
+   "note": "A tiny wrapper around Go's set of address parameters. `str` skips empty strings and `num` skips zero and negatives, which is what \"zero fields are not sent\" means.",
+   "go": "`type query url.Values` makes a new type with the same underlying data, so methods can be added. `url.Values(q)` converts back to use the original methods."
+  },
+  {
+   "from": 697,
+   "to": 708,
+   "title": "query: flags and the final address",
+   "note": "`flag` sends a yes/no only when set. `on` appends the encoded parameters after a `?`.",
+   "lines": {
+    "707": "`Encode` escapes the values and sorts by name, so the address is predictable."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "`Create` returns a non-nil result **and** an `*ItemsError`. What should you assume?",
+   "options": [
+    "Nothing was registered, resend everything",
+    "Listed items were refused; the others may have been accepted, so check before resending",
+    "The network failed",
+    "Your input failed local validation"
+   ],
+   "answer": 1,
+   "why": "ETA answers 200 while refusing some items, and the type's comment warns that unlisted items may have gone through."
+  },
+  {
+   "q": "Why does `Page.UnmarshalJSON` return an error for `{\"message\":\"x\"}`?",
+   "options": [
+    "Because JSON objects cannot be decoded in Go",
+    "So an unexpected answer is not mistaken for an empty search result",
+    "Because ETA always sends arrays",
+    "To respect the rate limit"
+   ],
+   "answer": 1,
+   "why": "Only a bare array or an object with a `result` list is a search answer."
+  },
+  {
+   "q": "What does `PassedCount == -1` mean?",
+   "options": [
+    "One item failed",
+    "All items failed",
+    "The answer did not say how many passed",
+    "The request was not sent"
+   ],
+   "answer": 2,
+   "why": "-1 is the starting value and is only replaced when the answer carries `passedItemsCount`."
+  }
+ ],
+ "try": "Watch the refusal shapes being parsed: `go test ./codes -run TestCreateFailuresInside200 -v`, then read the `answer` strings in that test."
+}

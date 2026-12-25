@@ -1,0 +1,142 @@
+{
+ "path": "receipt/build_test.go",
+ "title": "Proving Build",
+ "summary": "Tests for building receipts: totals, field order, discounts, validation, text cleaning, the uuid, the QR text, and a large comparison against exact fraction arithmetic. All offline.",
+ "before": [
+  "`go test` runs every `TestXxx` function in files ending `_test.go`.",
+  "A **table test** lists many cases as data and runs the same check on each."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 18,
+   "title": "Imports",
+   "note": "`math/big` provides exact fractions, used by the last test as an independent judge.",
+   "go": "The package name `receipt_test` means these tests use only the public side of `receipt`."
+  },
+  {
+   "from": 19,
+   "to": 51,
+   "title": "Helpers",
+   "note": "Short helpers: an amount from text, a fixed issue time, a 14% VAT tax, an exempt tax (`T1` with rate 0), a standard line with a VAT-inclusive price, a standard sale input, and `build`, which fails the test on any error.",
+   "go": "`lines ...receipt.Line` is **variadic**: pass any number of lines. `t.Helper()` makes failures point at the caller."
+  },
+  {
+   "from": 52,
+   "to": 75,
+   "title": "Totals",
+   "note": "Three cases: exempt, VAT, and mixed. 3 x 11.40 with 14% included gives sales 30, VAT 4.2 and total 34.2. An exempt receipt keeps a zero `T1` item on the line but lists no tax total. Then the item's unit price is checked to be 10.",
+   "go": "The cases are a map from a name to an unnamed struct."
+  },
+  {
+   "from": 76,
+   "to": 96,
+   "title": "Key order and no HTML escaping",
+   "note": "Searches the body for each key in turn, always after the previous one, so a reordered struct fails here. Then checks that `<b> & c` is written as typed.",
+   "go": "`body[at:]` is the text from position `at`; `strings.Index` returns -1 when not found."
+  },
+  {
+   "from": 97,
+   "to": 125,
+   "title": "Discounts and other taxes",
+   "note": "The full worked example: 2 x 100; discounts 20 then 18 (net 162); item discounts 2 then 16; value difference 8; `T3` 5; `T1` = 14% of 175 = 24.5; `T4` = 1% of 144 = 1.44; line total 172.06; less a 10% receipt discount of 16.2 gives 155.86. The tax totals are listed in the order `T1`, `T3`, `T4`."
+  },
+  {
+   "from": 126,
+   "to": 139,
+   "title": "Helper for expected errors",
+   "note": "Requires that `Build` returns no receipt, only field errors, and returns them as field to code.",
+   "go": "`errors.As` tests whether an error is of a given type and extracts it."
+  },
+  {
+   "from": 140,
+   "to": 168,
+   "title": "Validation table",
+   "note": "Each case breaks one thing in a good input and names the field and code expected: a short RIN, no lines, zero quantity, 301 lines, a large total without buyer, missing return fields, and more.",
+   "go": "Each case holds a function that modifies the input, so the table stays short."
+  },
+  {
+   "from": 169,
+   "to": 178,
+   "title": "The valid counterparts",
+   "note": "The large total passes once the buyer has a 14 digit ID and a name, and a correct return without reference gets type `RWR`."
+  },
+  {
+   "from": 179,
+   "to": 190,
+   "title": "Cleaning text",
+   "note": "A description with a quote, backslash, newline, line separator and an invalid byte becomes spaces. With `KeepSpecialCharacters` only the invalid byte is still replaced.",
+   "go": "`\\u2028` is a character by its number; `\\xff` is a raw byte that is not valid UTF-8 (the standard text encoding)."
+  },
+  {
+   "from": 191,
+   "to": 215,
+   "title": "Tax subtype and country",
+   "note": "A quote inside a tax subtype becomes a space, and a subtype that is only a quote counts as missing. Country values that are two bytes long but not two letters (a quote, a backslash, a space, digits, an accented letter) are refused, and `eg` becomes `EG`.",
+   "go": "`é` is one character but two bytes in UTF-8, and `len` counts bytes, so it is a good test of the letter check."
+  },
+  {
+   "from": 216,
+   "to": 234,
+   "title": "The uuid is stable",
+   "note": "The same input twice gives the same uuid and bytes. Recomputing from the built document agrees. With the uuid blanked, the canonical text contains the empty pair `\"UUID\"\"\"`. A different receipt number gives a different uuid.",
+   "go": "`bytes.Replace(body, old, nil, 1)` removes the first occurrence."
+  },
+  {
+   "from": 235,
+   "to": 250,
+   "title": "Quirks really change something",
+   "note": "Each listed quirk must give a different uuid, and `ReturnType` must replace the return code."
+  },
+  {
+   "from": 251,
+   "to": 269,
+   "title": "QR text",
+   "note": "Three decimals and no seconds by default, seconds with the quirk, a trailing slash on the portal trimmed, and an example from the SDK's FAQ reproduced byte for byte, including converting Cairo time to universal time."
+  },
+  {
+   "from": 270,
+   "to": 286,
+   "title": "An exact referee",
+   "note": "`big.Rat` is an exact fraction, with no rounding at all. `exact5` rounds one to 5 decimals, half away from zero: multiply by 100000, divide, and bump up if the remainder is at least half.",
+   "go": "`math/big` types work by calling methods that store into the receiver, as in `new(big.Int).Mul(a, b)`. `float64` is the usual binary number, close but not exact."
+  },
+  {
+   "from": 287,
+   "to": 311,
+   "title": "The differential test: float side",
+   "note": "Over 10 quantities, taxed and exempt, and 1,031 prices from 0.01 to about 1,000, compute the receipt the common point of sale way with floating point numbers.",
+   "go": "`run` is a function stored in a variable. `strconv.ParseFloat` reads text into a float."
+  },
+  {
+   "from": 312,
+   "to": 340,
+   "title": "Exact side and comparison",
+   "note": "Computes the same four values with exact fractions, builds the receipt, and requires `Build` to match the exact answer everywhere. Differences from the float version are only counted and the first one remembered.",
+   "lines": {
+    "322": "Large totals would otherwise demand a buyer."
+   }
+  },
+  {
+   "from": 341,
+   "to": 364,
+   "title": "Run in parallel and report",
+   "note": "Each quantity and tax choice is a subtest run at the same time as the others. Afterwards the counts are added: 1031 x 10 x 2 x 4 = 82,480 values. The log says how often floating point disagreed.",
+   "go": "`t.Run` creates a subtest and `t.Parallel()` lets it run alongside its siblings. Each writes to its own slot of `results`, so they do not collide."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "In the differential test, what makes it fail?",
+   "options": [
+    "`Build` differs from the floating point result",
+    "`Build` differs from the exact fraction result",
+    "Any price above 1,000",
+    "Two subtests finishing out of order"
+   ],
+   "answer": 1,
+   "why": "Exact fractions are the referee. Float differences are only counted and logged."
+  }
+ ],
+ "try": "Run `go test ./receipt -run Differential -v` (it takes some seconds) and read the last log line: how many values did floating point get differently?"
+}

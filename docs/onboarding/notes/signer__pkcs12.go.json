@@ -1,0 +1,88 @@
+{
+  "path": "signer/pkcs12.go",
+  "title": "Unlocking the key box",
+  "summary": "Loads a signer from a **PKCS#12** file (`.pfx` or `.p12`): one password-protected file holding a private key and its certificate, like a locked pencil case with both your stamp and its ID card inside. `Open` in `signer.go` calls into this file.",
+  "before": [
+    "A **private key** is the secret used to sign; a **certificate** is the public ID card that says whose key it is.",
+    "A **CA** (certificate authority) is the organisation that issues certificates; its own certificate is often bundled along with yours."
+  ],
+  "segments": [
+    {
+      "from": 1,
+      "to": 10,
+      "title": "Package and imports",
+      "note": "`os` reads files, `sha1` computes the fingerprint used for thumbprints. The one outside library, `go-pkcs12`, understands the PKCS#12 format; this is one of the module's two direct dependencies.",
+      "go": "`pkcs12 \"software.sslmate.com/...\"` imports a package and gives it the short name `pkcs12` for use in this file.",
+      "lines": {
+        "9": "The long path is where the library comes from; the exact version is pinned in `go.mod`."
+      }
+    },
+    {
+      "from": 11,
+      "to": 19,
+      "title": "From a file on disk",
+      "note": "Reads the whole file into memory and hands the bytes to `LoadPKCS12`. A missing or unreadable file gets its own message, so you can tell it apart from a wrong password.",
+      "go": "`if err != nil { return ... }` is the everyday Go way to handle failure: errors are ordinary values that you check, not exceptions that jump away. `%w` wraps the original error inside the new message.",
+      "lines": {
+        "13": "Takes a path and a password, returns a ready signer.",
+        "14": "`os.ReadFile` returns the content as bytes.",
+        "18": "Same road as when the bytes are already in memory."
+      }
+    },
+    {
+      "from": 20,
+      "to": 28,
+      "title": "Unlock the bundle",
+      "note": "`DecodeChain` opens the box with the password and returns the private key, your certificate, and any extra certificates (the chain up to the issuer). The extras are thrown away.\n\nThe comment mentions two generations of encryption: the old `3DES/RC2` and the newer `AES` with `PBES2` (a way to turn a password into an encryption key). The library handles the formats, so this code has no special cases.",
+      "why": "A signature built by this module carries only the signer's own certificate, so the CA certificates are not needed.",
+      "go": "`_` is the blank identifier: \"I receive this value and deliberately ignore it\".",
+      "lines": {
+        "25": "Three results plus an error: key, certificate, chain (ignored).",
+        "27": "A wrong password ends up here, and the wrapped error can still be recognised."
+      }
+    },
+    {
+      "from": 29,
+      "to": 34,
+      "title": "Make sure the key can sign",
+      "note": "The library returns the key as \"some key\". This asks whether it is one that can sign, then passes it to `FromKey`, which also checks that key and certificate belong together.",
+      "go": "`key.(crypto.Signer)` is a **type assertion** with an `ok` flag: it checks whether the value has the methods of `crypto.Signer` without crashing if it does not. `%T` prints the type name in the error.",
+      "lines": {
+        "30": "`ok` is false when the key type cannot sign.",
+        "33": "`FromKey` is in `signer.go`."
+      }
+    },
+    {
+      "from": 35,
+      "to": 36,
+      "title": "SHA-1 helper",
+      "note": "A tiny helper used by `Thumbprint` in `signer.go`. SHA-1 is only used to name a certificate the same way Windows does.",
+      "go": "`[20]byte` is an **array**: exactly 20 bytes, with the size part of the type."
+    }
+  ],
+  "quiz": [
+    {
+      "q": "A `.pfx` file contains your certificate plus two CA certificates. What happens?",
+      "options": [
+        "Loading fails because only one certificate is allowed",
+        "All three are embedded in every signature",
+        "Loading works and the CA certificates are ignored",
+        "The first CA certificate is used to sign"
+      ],
+      "answer": 2,
+      "why": "`DecodeChain` returns the extras separately and the code discards them."
+    },
+    {
+      "q": "Which check protects you from a key and certificate that are not a pair?",
+      "options": [
+        "`os.ReadFile`",
+        "`FromKey`, called at the end of `LoadPKCS12`",
+        "`sha1Sum`",
+        "The `.pfx` file name"
+      ],
+      "answer": 1,
+      "why": "`FromKey` compares the public key of the private key with the one in the certificate."
+    }
+  ],
+  "try": "Run the test that builds bundles in the old and new encryption styles and checks a wrong password: `go test ./signer -run TestLoadPKCS12 -v`"
+}

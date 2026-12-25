@@ -1,0 +1,23 @@
+{
+"path": "serialize_test.go",
+"title": "Matching ETA's own example",
+"summary": "Checks `Serialize` against the sample document and expected output published in ETA's SDK, and then checks the individual rules on a tiny document.",
+"before": ["A **golden test** compares output with a stored, trusted answer."],
+"segments": [
+ {"from": 1, "to": 9, "title": "Setup",
+  "note": "This test is inside package `eta` itself. It reads files, and uses SHA-256, a standard way to compute a 32 byte **hash** (fingerprint).",
+  "go": "A test in the same package may use private names; this one only needs `Serialize`."},
+ {"from": 10, "to": 35, "title": "The golden pair",
+  "note": "Serialize `testdata/one-doc.json` and compare with `testdata/one-doc-serialized.txt`. On a mismatch it shows 60 characters either side of the first difference, which makes debugging possible in a string thousands of characters long. Finally it pins the hash of the result.",
+  "watch": "Passing means agreement with the SDK's sample, not with the running ETA service.",
+  "go": "`t.Fatalf` prints a formatted message and stops. `sum[:]` turns a fixed-size array into a slice.",
+  "lines": {"31": "The 32 byte fingerprint of the canonical text.", "32": "`hex.EncodeToString` writes each byte as two hexadecimal characters."}},
+ {"from": 36, "to": 47, "title": "Each rule in miniature",
+  "note": "One line of input exercises nested objects, an escaped quote, `0.0`, a repeated array name, Arabic text, an empty array and the removal of `signatures`. Read `in` and `want` side by side: it is the best one-line summary of the format.",
+  "go": "Backquoted strings are **raw**: backslashes and quotes inside are taken literally."}
+],
+"quiz": [
+ {"q": "In the small test, what does the empty array `\"empty\":[]` produce?", "options": ["Nothing at all", "`\"EMPTY\"`", "`\"EMPTY\"\"\"`", "`\"EMPTY\"[]`"], "answer": 1, "why": "The name is written once and there are no items to repeat it for."}
+],
+"try": "Run both: `go test -run TestSerialize -v .`"
+}

@@ -1,0 +1,14 @@
+{
+ "path": "codes/lists/data/NonTaxableTaxTypes.json",
+ "title": "The non-taxable tax types, T13 to T20",
+ "summary": "A JSON array of 8 objects with the same keys as the taxable list: `Code`, `Desc_en`, `Desc_ar`. ETA calls these charges non-taxable and publishes them in their own file.",
+ "before": [],
+ "segments": [
+  {"from": 1, "to": 22, "title": "T13 to T16",
+   "note": "Stamping tax as a percentage and as a fixed amount, entertainment tax, and the resource development fee. The blank second line is part of the download."},
+  {"from": 23, "to": 43, "title": "T17 to T20",
+   "note": "T17, then municipality fees, medical insurance fee and other fees.",
+   "watch": "T17 is named \"Table tax (percentage)\" in English while its Arabic `رسم خدمة` means **service charge**, the same oddity as T9."}
+ ],
+ "quiz": []
+}

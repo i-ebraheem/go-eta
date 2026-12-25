@@ -1,0 +1,21 @@
+{
+ "path": "taxrules/taxrules_test.go",
+ "title": "Testing the change days",
+ "summary": "Checks that each dated rule starts exactly at midnight in Cairo, that the built in codings are as expected, that `With` replaces without altering the original, and that `New` refuses bad rules.",
+ "before": [
+  "A rule's dates are days in Cairo; the test writes instants in UTC."
+ ],
+ "segments": [
+  {"from": 1, "to": 16, "title": "Helper", "note": "`noRule` says whether an error is the `no_tax_rule` field error."},
+  {"from": 17, "to": 42, "title": "Around midnight",
+   "note": "For the three dated rules: one second before Cairo midnight there is no rule, at midnight there is. In summer that is 21:00 UTC; in July 2017 it was 22:00 UTC. Writing the same instant in another zone changes nothing."},
+  {"from": 43, "to": 55, "title": "Zero rated classes",
+   "note": "Exempt, export and free zone have their subtypes and rate 0, and the built in rules pass `New`'s own checks."},
+  {"from": 56, "to": 92, "title": "With",
+   "note": "Adds a soap rule up to 28 July 2026, the gap the package leaves open, and checks the original table is untouched. Then replaces the standard rule and adds a later one at 15% (invented for the test, not a real law). Adding only the later one overlaps and fails. Editing the returned rules has no effect."},
+  {"from": 93, "to": 120, "title": "Validation",
+   "note": "Takes a good rule, changes one thing in a second copy, and expects a particular code: overlap (sharing even the last day), missing class, rate over 100, 30 February, reversed dates. A rule starting the next day is accepted."}
+ ],
+ "quiz": [],
+ "try": "`go test ./taxrules -v`"
+}

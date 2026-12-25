@@ -1,0 +1,22 @@
+{
+ "path": "cmd/eta-init/testdata/pin_store.go.txt",
+ "title": "A tiny database made of a list",
+ "summary": "A finished version of `store_on.go` that keeps rows in memory. The generator's tests copy it over the blank store inside a generated package, so that invoices can actually flow through the generated code.",
+ "before": [
+  "`store_on.go` is the generated file where an application connects the queue to its database.",
+  "Go ignores folders named `testdata`, and the `.txt` ending keeps this from being compiled where it sits."
+ ],
+ "segments": [
+  {"from": 1, "to": 20, "title": "Same shape as the generated store",
+   "note": "Same build tag, same package name (`taxauthority`, the one the test generates) and the same `store` type, because this file **replaces** `store_on.go`. The package variable `rows` plays the role of your table.",
+   "lines": {"15": "A list of pointers, so a test can add rows and see them change."}},
+  {"from": 21, "to": 40, "title": "Due, ToPoll, Save",
+   "note": "`Due` returns copies of the pending rows whose retry time has come, up to the limit. `ToPoll` returns nothing, because these tests never get as far as a sent document. `Save` writes back only the three fields the tests look at.",
+   "go": "Named results, `(out []queue.Item, _ error)`, let `out` be used as a normal variable. `_` marks a parameter that is ignored."},
+  {"from": 41, "to": 49, "title": "One minimal invoice",
+   "note": "Every row becomes the same small business-to-business issuer selling one item for 1 pound with no tax, to a person (receiver type `P`), issued an hour ago. The row's ID is used as the invoice's internal ID.",
+   "why": "The invoice only needs to be valid enough to reach the signing step, which is what the tests are about."}
+ ],
+ "quiz": [],
+ "try": "Run the generated-code test that uses this file: `go test ./cmd/eta-init -run 'TestGeneratedCode/invoice' -v`"
+}

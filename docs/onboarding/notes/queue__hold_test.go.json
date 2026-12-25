@@ -1,0 +1,15 @@
+{
+"path": "queue/hold_test.go",
+"title": "One broken signer, one call",
+"summary": "This test pins down `queue.Hold`: when building a document fails for a reason that concerns every row, the runner must defer one row, stop calling `Prepare` for the rest of the pass, and still send the rows that are already built.",
+"before": ["It uses the fake `store`, `transport` and helpers from `queue/runner_test.go`."],
+"segments": [
+{"from":1,"to":13,"title":"Package and imports","note":"`package queue_test` means these tests see only what your application sees: the exported names of `queue`.","go":"A file ending in `_test.go` is compiled only by `go test`."},
+{"from":14,"to":18,"title":"Hold itself","note":"Three checks: `Hold(nil)` is nil, the wrapped error can still be recognised with `errors.Is`, and the message is unchanged.","go":"A function named `TestXxx(t *testing.T)` is a test. `t.Fatal` fails it and stops."},
+{"from":19,"to":31,"title":"Thirty rows and a broken builder","note":"Only the first and last of 30 rows have a body. `Prepare` always returns a hold, deliberately with field errors inside, to prove that a hold wins over `eta.FieldErrors`.","why":"If the field errors won, a broken signer would mark good documents `Invalid` one after another."},
+{"from":32,"to":38,"title":"One call, one deferral","note":"After one pass: exactly one `Prepare` call and one reported failure. Row `b` waits 15 minutes with code `held`. Row `c` is completely untouched."},
+{"from":39,"to":52,"title":"Who still gets sent, and later passes","note":"Unordered: the first and last rows are sent. Ordered: only the first, because the last must not pass the held rows. Then three more passes, with `b` made due again each time, give four calls in total.","why":"A token with a wrong PIN locks after a few tries, so one call per pass rather than one per row matters. The unordered row with ID `'a' + 29` is the character `~`.","go":"`for range 3` repeats three times. A map literal indexed by `ordered` picks the expected list."}
+],
+"quiz": [],
+"try": "Run it and see both modes: `go test -run TestHold -v ./queue/`"
+}

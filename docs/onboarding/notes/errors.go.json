@@ -1,0 +1,179 @@
+{
+ "path": "errors.go",
+ "title": "Saying what went wrong",
+ "summary": "Two kinds of trouble are described here. `FieldError` is a problem with a document you are building or sending, and `APIError` is ETA answering a request with a failure. The other packages return these, so your application can react in one consistent way.",
+ "before": [
+  "An **API** is the set of web addresses a program calls on a server; ETA's answers carry a three digit **HTTP status**.",
+  "Status 2xx means success, 4xx means the request was refused, 5xx means the server had a problem.",
+  "In Go an error is any value with a method `Error() string`."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 8,
+   "title": "Package and tools",
+   "note": "Part of the core package. `net/http` is here only for the named status numbers, `time` for durations.",
+   "go": "`import ( ... )` lists the packages used."
+  },
+  {
+   "from": 9,
+   "to": 19,
+   "title": "FieldError: one problem in a document",
+   "note": "It says **where** (`Field`, a path such as `lines[0].quantity`), **which** problem (`Code`, a stable short word your app can translate) and **what** in English (`Message`), plus ETA's Arabic text when it sent one.",
+   "why": "Matching on English sentences is fragile. A stable code lets you show your own wording to users.",
+   "watch": "When the error comes from ETA itself, `Field` is whatever ETA named as the target, which may not look like a path.",
+   "go": "A **struct** groups named fields. The text in backticks after a field is a **struct tag**: it tells the JSON encoder which name to use. `omitempty` leaves the field out when it is empty.",
+   "lines": {
+    "14": "Capital first letter: visible to other packages.",
+    "18": "Arabic is optional."
+   }
+  },
+  {
+   "from": 20,
+   "to": 27,
+   "title": "FieldError is an error",
+   "note": "Gives the human readable form: `field: message`, or only the message when there is no field.",
+   "go": "Any type with `Error() string` satisfies Go's built-in `error` **interface** (a list of methods a type must have). Nothing else has to be declared. `(e FieldError)` is the **receiver**, the value the method is called on."
+  },
+  {
+   "from": 28,
+   "to": 39,
+   "title": "FieldErrors: all problems at once",
+   "note": "A list of `FieldError` that is itself an error. Its message joins them with `; `.",
+   "why": "A user who must fix a form wants every problem in one go, not one per attempt.",
+   "go": "`type FieldErrors []FieldError` names a **slice** (list) type so it can have methods. `make([]string, len(e))` creates a list of the right size, and `for i, f := range e` visits each element.",
+   "lines": {
+    "38": "`strings.Join` glues the parts with a separator."
+   }
+  },
+  {
+   "from": 40,
+   "to": 43,
+   "title": "A type for error categories",
+   "note": "`ErrorKind` is a string with its own type name, used to sort ETA's failures into a few groups your code can switch on.",
+   "go": "`type ErrorKind string` makes a distinct type on top of `string`, so the compiler can tell a kind from ordinary text."
+  },
+  {
+   "from": 44,
+   "to": 54,
+   "title": "The eight kinds",
+   "note": "**auth**: your credentials or access were refused. **duplicate**: ETA already received this same submission. **rate_limited**: you are calling too often, or the service says to wait. **bad_request**, **too_large**, **not_found** and **server** say what they sound like, and **other** is everything else.",
+   "go": "A `const ( ... )` block can give each constant the type `ErrorKind` with its value.",
+   "lines": {
+    "48": "429 is the HTTP status \"too many requests\" and 503 \"service unavailable\"."
+   }
+  },
+  {
+   "from": 55,
+   "to": 62,
+   "title": "ErrorDetail: ETA's error object",
+   "note": "The shape of the error JSON that ETA's SDK describes: a code, a message, a `target` (what the problem is about) and a nested list of further details.",
+   "go": "`Details []ErrorDetail` is a list of the same type, so errors can form a tree."
+  },
+  {
+   "from": 63,
+   "to": 70,
+   "title": "APIError: the server said no",
+   "note": "Built by the client whenever ETA answers with something other than success. It keeps the HTTP status and the parts of ETA's error object.",
+   "lines": {
+    "70": "The nested details, if any."
+   }
+  },
+  {
+   "from": 71,
+   "to": 77,
+   "title": "Extra facts worth keeping",
+   "note": "`Body` is the start of the raw answer, for debugging. It is empty when the answer could not be read whole. `RetryAfter` is how long the server asked you to wait. `Token` marks a failure of the login step itself, the **identity service** that hands out access tokens. `CorrelationID` is a reference number ETA puts in its response, to quote when you ask them what happened.",
+   "why": "The same status can mean different things at login and at submission, so `Token` is needed to classify correctly.",
+   "go": "`time.Duration` is a length of time counted in nanoseconds. `bool` is true or false.",
+   "lines": {
+    "71": "Only the first 4 KB, with secrets removed (see `client.go`)."
+   }
+  },
+  {
+   "from": 78,
+   "to": 87,
+   "title": "Choosing the message",
+   "note": "Prefers ETA's message. If there is none, it falls back to the raw body, shortened to 300 bytes.",
+   "go": "`(e *APIError)` is a **pointer receiver**: the method works on the original struct, not a copy. `len` of a string counts bytes, not letters.",
+   "lines": {
+    "85": "Cutting at byte 300 could split a multi-byte letter such as an Arabic one; `ToValidUTF8` removes the broken remainder. UTF-8 is the usual way of storing text as bytes."
+   }
+  },
+  {
+   "from": 88,
+   "to": 92,
+   "title": "The final sentence",
+   "note": "Produces text such as `ETA 400 BadStructure: ...`, leaving out the code when there is none.",
+   "go": "`fmt.Sprintf` builds a string: `%d` is a whole number, `%s` a string."
+  },
+  {
+   "from": 93,
+   "to": 101,
+   "title": "Kind: classify, first rule",
+   "note": "The order of the cases matters, because the first true one wins. A duplicate is recognised either by ETA's code, or by status 422 when it did not come from the login step. Then 429 and 503 mean slow down.",
+   "watch": "`a || b && c` reads as `a || (b && c)`: `&&` binds tighter. And the whole mapping follows the SDK; it has not been confirmed against the real ETA.",
+   "go": "`switch s := e.Status; {` declares `s` and then runs cases that are each a condition. `http.StatusTooManyRequests` is a named constant for 429."
+  },
+  {
+   "from": 102,
+   "to": 107,
+   "title": "Server, access and size",
+   "note": "Any 500 or higher, and 408 (request timeout), are the server's side. 401 and 403 are access problems, as is **any** 4xx from the login step. A 413 or ETA's `MaximumSizeExceeded` code means the request was too big.",
+   "watch": "503 is also 500 or higher, but the earlier rate limit case already took it.",
+   "lines": {
+    "104": "`e.Token && s >= 400` catches a login refused with status 400."
+   }
+  },
+  {
+   "from": 108,
+   "to": 114,
+   "title": "The rest",
+   "note": "400 and 404 get their own kinds, and whatever remains is `KindOther`."
+  },
+  {
+   "from": 115,
+   "to": 123,
+   "title": "Temporary: worth trying again?",
+   "note": "True for rate limiting, server trouble and duplicates. Every other kind is treated as not worth retrying as it is.",
+   "watch": "A duplicate counts as temporary too: it says ETA already received this same submission, and the code treats trying later as worthwhile.",
+   "go": "One `case` can list several values separated by commas."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "The login step answers with status 400. What does `Kind` return?",
+   "options": [
+    "`bad_request`",
+    "`server`",
+    "`auth`",
+    "`other`"
+   ],
+   "answer": 2,
+   "why": "`e.Token && s >= 400` is tested before the plain 400 case."
+  },
+  {
+   "q": "Which of these does `Temporary` report as worth retrying?",
+   "options": [
+    "A 404",
+    "A 503",
+    "A 413",
+    "A 401"
+   ],
+   "answer": 1,
+   "why": "503 is rate limiting, one of the three temporary kinds."
+  },
+  {
+   "q": "Why does `FieldError` carry a `Code` as well as a `Message`?",
+   "options": [
+    "So applications can translate or react without matching English text",
+    "Because ETA requires a number",
+    "To sort errors alphabetically",
+    "Because Go errors need two strings"
+   ],
+   "answer": 0,
+   "why": "The comment says the code is stable so applications can translate it."
+  }
+ ],
+ "try": "See the classification table being exercised: `go test -run TestErrorKindsAndRetryAfter -v .`"
+}

@@ -1,0 +1,16 @@
+{
+ "path": "codes/lists/data/CurrencyCodes.json",
+ "title": "Currency codes",
+ "summary": "A JSON array of 180 objects with `code` (three letters such as `EGP`) and `Desc_en`. There is no Arabic name for any currency, so `NameAr` is always empty.",
+ "before": [],
+ "segments": [
+  {"from": 1, "to": 5, "title": "The shape of one entry",
+   "note": "Only two values per entry: the code and the English name. The first is `AED`, the UAE dirham."},
+  {"from": 6, "to": 716, "title": "The list",
+   "note": "In alphabetical order of code. `EGP` is the Egyptian pound. One name, Comorian Franc, ends with a stray space, kept as downloaded."},
+  {"from": 717, "to": 722, "title": "The last entry",
+   "note": "`ZWL`, the Zimbabwe dollar, and the closing bracket."}
+ ],
+ "quiz": [],
+ "try": "`grep -n -A1 '\"EGP\"' codes/lists/data/CurrencyCodes.json`"
+}

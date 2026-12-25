@@ -1,0 +1,206 @@
+{
+ "path": "receipt/document.go",
+ "title": "The shape of a receipt",
+ "summary": "Defines what an e-receipt looks like as data: limits from ETA's developer kit, the kinds of receipt, switches for unclear rules, and every field of the JSON sent to ETA. `build.go` fills these in.",
+ "before": [
+  "ETA is the Egyptian Tax Authority; an **e-receipt** is its record of a sale from a shop to a consumer, version 1.2 here.",
+  "The **SDK** is ETA's published developer documentation and samples; this library follows it and has been tested against fakes only.",
+  "**JSON** is a text format of names and values, and it is what gets sent to ETA."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 13,
+   "title": "Package and imports",
+   "note": "The package comment states the honest limit up front: nothing here has been run against the real ETA.",
+   "go": "A comment right above `package` documents the whole package. `bytes` and `encoding/json` are used to write the JSON."
+  },
+  {
+   "from": 14,
+   "to": 19,
+   "title": "Size limits",
+   "note": "At most 500 receipts and 1.5 MB in one submission, and 300 lines in one receipt.",
+   "go": "Underscores in `1_500_000` are only for reading."
+  },
+  {
+   "from": 20,
+   "to": 25,
+   "title": "When the buyer must be named",
+   "note": "From 25,000 EGP (equal or above) a person buying must be identified, by default.",
+   "why": "ETA's notice of August 2024 says 25,000 and the SDK page says 150,000. The lower figure is the safe one, since asking for identification early does no harm."
+  },
+  {
+   "from": 26,
+   "to": 33,
+   "title": "Time windows",
+   "note": "How long you have: 24 hours to submit, 540 days to return, 72 or 96 hours to correct. A **correction** replaces a receipt that ETA found invalid.",
+   "watch": "`Build` does not check these times. Watching them is your application's job.",
+   "go": "`time.Duration` is a length of time, so `24 * time.Hour` reads as written."
+  },
+  {
+   "from": 34,
+   "to": 46,
+   "title": "Deadline helpers",
+   "note": "Two small functions that add a window to the issue time. A correction gets 96 hours when ETA holds the invalid receipt it refers to, otherwise 72.",
+   "go": "`issued.Add(d)` returns a later time and leaves `issued` unchanged."
+  },
+  {
+   "from": 47,
+   "to": 57,
+   "title": "Kinds of receipt",
+   "note": "A sale, a return of a sale (which names it), and a return without a reference to the original sale.",
+   "go": "`type Kind string` makes a new type based on text, so the compiler stops you passing a random string variable where a `Kind` belongs."
+  },
+  {
+   "from": 58,
+   "to": 71,
+   "title": "Quirks, part one",
+   "note": "A **quirk** here is a switch for something ETA's documents leave unclear. The zero value (all off) is the default. If pre-production, ETA's test system, turns out to disagree, you flip a switch.",
+   "go": "In Go every variable starts at its **zero value**: `false` for a bool, `\"\"` for text. So `Quirks{}` means all defaults.",
+   "lines": {
+    "63": "Receipt type letter as `S`/`R` in place of `s`/`r`.",
+    "65": "Overrides the code used for a return.",
+    "69": "Changes what is hashed, see `uuid.go`.",
+    "71": "Drops a zero VAT entry."
+   }
+  },
+  {
+   "from": 72,
+   "to": 81,
+   "title": "Quirks, part two",
+   "note": "More switches: leave off the empty `signatures` list, keep seconds in the QR time, and keep special characters in text.",
+   "why": "By default quotes, backslashes and control characters become spaces, so that differences in how they are escaped cannot make ETA's fingerprint of the receipt differ from yours."
+  },
+  {
+   "from": 82,
+   "to": 94,
+   "title": "The receipt, first half",
+   "note": "The top of the document: header, type, seller, buyer, lines and totals.",
+   "watch": "The order of these fields is not cosmetic. The receipt's uuid is computed from the text in this order, so reordering two fields changes every uuid.",
+   "go": "The text in backquotes is a **struct tag**: it tells the JSON encoder which name to write. `omitempty` leaves the field out when it is empty, such as a list with no items."
+  },
+  {
+   "from": 95,
+   "to": 103,
+   "title": "The receipt, second half",
+   "note": "Net and total amounts, tax totals, payment method, and the optional split between a contractor and a beneficiary. `feesAmount` and `adjustment` are reserved and always zero, yet still written.",
+   "go": "`*Contractor` is a pointer: when it is `nil` (nothing there) `omitempty` leaves the member out."
+  },
+  {
+   "from": 104,
+   "to": 117,
+   "title": "Who pays what",
+   "note": "For an insured or otherwise shared sale, the **contractor** (for instance an insurer) pays one part and the **beneficiary** (the buyer) the rest. Never put medical details or a patient's name in these fields.",
+   "go": "`omitzero` on an `Amount` leaves the field out when it is zero. It asks the value's own `IsZero` method."
+  },
+  {
+   "from": 118,
+   "to": 126,
+   "title": "Header identity",
+   "note": "Issue time, your receipt number, the `uuid`, and links to other receipts. `previousUUID` is the receipt the same till issued just before, which chains them together like pages of a numbered book. It is written even when empty.",
+   "lines": {
+    "125": "The sale being returned.",
+    "126": "The invalid receipt this one corrects."
+   }
+  },
+  {
+   "from": 127,
+   "to": 135,
+   "title": "Header details",
+   "note": "Currency and exchange rate (0 for EGP), plus optional sales order, delivery, weight and return fields.",
+   "go": "The weights are pointers so they can be left out entirely; `omitempty` cannot drop an `Amount` struct by itself."
+  },
+  {
+   "from": 136,
+   "to": 142,
+   "title": "Type and version",
+   "note": "Says whether this is a sale or a return, and that the format is version 1.2."
+  },
+  {
+   "from": 143,
+   "to": 153,
+   "title": "Seller",
+   "note": "The taxpayer (by **RIN**, the tax registration number), the branch, the point of sale device serial and the business activity code."
+  },
+  {
+   "from": 154,
+   "to": 167,
+   "title": "Branch address",
+   "note": "Country, governorate, city, street and building are the core; the rest is optional. The spelling `governate` is the name used in the JSON field, so leave it as it is."
+  },
+  {
+   "from": 168,
+   "to": 176,
+   "title": "Buyer",
+   "note": "`Type` is `B` for a business, `P` for a person, `F` for a foreigner. An empty type is treated as `P`."
+  },
+  {
+   "from": 177,
+   "to": 188,
+   "title": "A line: what and how much",
+   "note": "Codes and description of the item, quantity, unit price before tax, and the amounts: `totalSale` is quantity times price, `netSale` is that less commercial discounts, `total` includes the taxes."
+  },
+  {
+   "from": 189,
+   "to": 196,
+   "title": "A line: discounts and taxes",
+   "note": "**Commercial** discounts lower the price before tax. **Item** discounts come off after tax. Then an optional value difference and the list of taxes."
+  },
+  {
+   "from": 197,
+   "to": 204,
+   "title": "Discount",
+   "note": "Either give a `Rate` (a percentage), and the amount is computed, or give the `Amount` yourself."
+  },
+  {
+   "from": 205,
+   "to": 218,
+   "title": "Taxes per line and in total",
+   "note": "`TaxableItem` is one tax on one line. `TaxTotal` is one tax type added over all lines. `T1` in a tax type means value added tax (VAT)."
+  },
+  {
+   "from": 219,
+   "to": 229,
+   "title": "Writing the JSON",
+   "note": "Produces the receipt's bytes. **HTML escaping** would turn `<`, `>` and `&` into codes like `\\u003c`; it is turned off so text is written as it is.",
+   "why": "These bytes are stored and sent unchanged. Writing the JSON again later could give different bytes from the ones the uuid was computed from.",
+   "go": "`func (d *Document) Marshal()` is a **method**: a function attached to a type, called as `d.Marshal()`. `bytes.Buffer` collects output in memory. The encoder adds a newline at the end, which `TrimSuffix` removes."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "A colleague sorts the fields of `Document` alphabetically for tidiness. What breaks?",
+   "options": [
+    "Nothing, JSON order never matters",
+    "Every receipt gets a different uuid, because the hash follows the document's field order",
+    "The code no longer compiles",
+    "Only the QR code changes, the uuid stays"
+   ],
+   "answer": 1,
+   "why": "The canonical text is built in document order, and the uuid is the hash of that text."
+  },
+  {
+   "q": "Who enforces the 24 hour submission window?",
+   "options": [
+    "`Build`",
+    "`Marshal`",
+    "The `Quirks` switches",
+    "Your application, helped by `SubmitDeadline`"
+   ],
+   "answer": 3,
+   "why": "The comment says Build enforces the content limits and the time windows are the application's to watch."
+  },
+  {
+   "q": "What does `Quirks{}` mean?",
+   "options": [
+    "Every switch is off, so the default behaviour is used",
+    "Every switch is on",
+    "An error, a struct needs values",
+    "Settings confirmed by the real ETA"
+   ],
+   "answer": 0,
+   "why": "Unset bools are false. None of the defaults is confirmed against the real ETA."
+  }
+ ],
+ "try": "Run `go test ./receipt -run TestKeyOrderAndDefaults -v` and read the list of keys in that test: it is the order of the fields in this file."
+}

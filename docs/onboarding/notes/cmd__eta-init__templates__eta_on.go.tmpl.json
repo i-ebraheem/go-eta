@@ -1,0 +1,280 @@
+{
+ "path": "cmd/eta-init/templates/eta_on.go.tmpl",
+ "title": "The real service behind the port",
+ "summary": "The template for `eta_on.go`, compiled in every build except `-tags noeta`. It connects your application's plain types to go-eta: it logs in, builds and signs invoices, issues receipts and runs the queue.",
+ "before": [
+  "`port.go` declares the `Service` interface this file implements, and the `Config` it reads.",
+  "A **queue** here means rows in your database waiting to be sent to ETA; go-eta's `queue.Runner` works through them.",
+  "In a template, `{{ }}` marks instructions to the generator; the rest is Go."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 12,
+   "title": "Build tag and conditional imports",
+   "note": "`//go:build !noeta` reads \"compile this unless the noeta tag is set\". Every go-eta import in the seam sits in a file that carries this line, which is why a noeta build has none of them.\n\n`{{.Package}}` is a blank for the package name. `{{- if .Invoice}}` ... `{{- end}}` keeps the enclosed lines only when you asked for invoices; the `-` eats the line break before the instruction.",
+   "go": "`import` lists packages used by this file. `time` is only needed for signing invoices."
+  },
+  {
+   "from": 13,
+   "to": 21,
+   "title": "go-eta arrives, document by document",
+   "note": "The shared go-eta package and the queue are always imported. `cades` (the signature format) and `invoice` come only with invoices, `receipt` only with receipts.",
+   "why": "Go refuses to compile an unused import, so each import needs the same condition as the code using it.",
+   "lines": {
+    "18": "Both document types use the queue."
+   }
+  },
+  {
+   "from": 22,
+   "to": 29,
+   "title": "The signer, and Available",
+   "note": "`signer`, which reaches the private key, is imported only for invoices. `Available = true` is the twin of the `false` in `eta_off.go`.",
+   "why": "Leaving the signer out keeps its extra dependency out of a receipt-only program.",
+   "lines": {
+    "28": "The application reads this to decide whether to show ETA settings."
+   }
+  },
+  {
+   "from": 30,
+   "to": 38,
+   "title": "What the service remembers: invoices",
+   "note": "It keeps the settings. For invoices: a `queue.Runner` (the engine that sends and polls), the store (your database access), a way to open the signer, the opened signer and a memory of a PIN failure.",
+   "go": "A lower case name such as `service` is private to the package. `func(signer.Config) (signer.Signer, error)` is a field holding a **function**.",
+   "lines": {
+    "35": "A field so that tests can put a fake token in place of a real one.",
+    "36": "Empty until the first invoice needs signing.",
+    "37": "Once set, this service never touches the token again."
+   }
+  },
+  {
+   "from": 39,
+   "to": 44,
+   "title": "What the service remembers: receipts",
+   "note": "Receipts need only their own runner and the portal address used in QR codes.",
+   "lines": {
+    "41": "The public web address a customer's QR code opens."
+   }
+  },
+  {
+   "from": 45,
+   "to": 58,
+   "title": "New: off means really off",
+   "note": "If the setting is off, `New` returns the disabled service immediately, before creating any client.\n\nOtherwise it picks the environment (empty means **preprod**, ETA's test system) and defines a small helper that creates an `eta.Client`, the object that logs in and talks to ETA.",
+   "why": "Returning early is the run time switch: with `Enabled` false no network call can happen.",
+   "go": "`client := func(...) ... { }` is a function stored in a variable. It can use `environment` and `cfg` from around it; this is a **closure**. `eta.Endpoints(cfg.Endpoints)` converts your struct to go-eta's, allowed because their fields are identical.",
+   "lines": {
+    "53": "Forgetting to choose sends test traffic, not live traffic."
+   }
+  },
+  {
+   "from": 59,
+   "to": 71,
+   "title": "Wire up invoices",
+   "note": "Invoices get their own client with the taxpayer login, then a runner made of three things: the **Store** (your rows), the **Transport** (how to talk to ETA about invoices) and **Prepare** (how to build and sign a row's document).\n\n**RebuildUnsent** says: if ETA certainly never received a row, build it again rather than sending the old bytes.",
+   "why": "A row that waited because of a bad setting gets a fresh issue time and the current settings.",
+   "go": "`&service{...}` creates the struct and gives its address, so later changes are seen by everyone holding it. `fmt.Errorf` with `%w` adds context to an error and keeps it recognisable.",
+   "lines": {
+    "67": "The real signer opener.",
+    "70": "`s.prepareInvoice` passes the method itself, to be called by the runner."
+   }
+  },
+  {
+   "from": 72,
+   "to": 79,
+   "title": "The receipt client",
+   "note": "Receipts use a separate login that identifies the point of sale (the till): the last argument to `client` carries its serial number and related values. Invoices pass `nil` there instead.",
+   "lines": {
+    "74": "A short name for the receipt settings.",
+    "78": "Say which settings are at fault.",
+    "75": "The last argument is the POS identity; invoices pass `nil` instead."
+   }
+  },
+  {
+   "from": 80,
+   "to": 86,
+   "title": "The receipt runner",
+   "note": "The portal address is remembered for QR codes. The runner has no `Prepare`: a receipt is already complete when it is stored. **Ordered** means rows are sent strictly in order. Then the finished service is returned.",
+   "why": "Each receipt names the previous one by its uuid. If a later receipt overtook an earlier one, it would point at something ETA has not seen.",
+   "lines": {
+    "82": "One line makes the store and the transport for receipts."
+   }
+  },
+  {
+   "from": 87,
+   "to": 99,
+   "title": "Enabled and Close",
+   "note": "This type is only returned when ETA is on, so `Enabled` is always true. `Close` releases the signer if one was opened, and forgets it.",
+   "go": "`func (s *service) Close()` is a **method** on a pointer: it can change the fields of `s`.",
+   "watch": "`Close` has no lock. `port.go` says not to call it during a run."
+  },
+  {
+   "from": 100,
+   "to": 104,
+   "title": "Start your own report",
+   "note": "`queue.Report` uses go-eta types; `report` copies it into your own `Report`. The three counters copy across directly, then each status change.",
+   "why": "The translation is the price of the seam: nothing outside this file has to know go-eta.",
+   "go": "`for _, c := range r.Changes` visits each item. `append` adds to a slice and returns the new slice. `string(c.From)` converts a named text type to plain text.",
+   "lines": {
+    "101": "The three counters copy across directly."
+   }
+  },
+  {
+   "from": 105,
+   "to": 114,
+   "title": "Failures and signer problems",
+   "note": "Each error becomes its message text. For invoices, a signer problem also gets a short name the interface can act on.",
+   "go": "`if x := f(); x != \"\"` declares `x` just for this `if`.",
+   "lines": {
+    "108": "Anything that is not a signer problem gives an empty string.",
+    "109": "The last one found wins."
+   }
+  },
+  {
+   "from": 115,
+   "to": 128,
+   "title": "One invoice pass, and the rules of Prepare",
+   "note": "`RunInvoices` is just one call to the runner. The long comment states how failures from `prepareInvoice` are read:\n\nfield errors mean **this row** is wrong (it becomes invalid); an error wrapped in `queue.Hold` means **every row** would fail the same way (settings or signer), so the row is put off and no other is built in this pass.",
+   "why": "Without `Hold`, a wrong PIN would be tried once per waiting invoice and lock the token within one pass.",
+   "go": "`ctx` lets the caller cancel a pass."
+  },
+  {
+   "from": 129,
+   "to": 140,
+   "title": "Load, check the issuer, build",
+   "note": "Your store supplies the business data for the row. The issuer (your company) details are checked separately, and then `invoice.Build` produces the ETA document.",
+   "why": "A wrong company address is a settings problem. If it reached `Build`, its field errors would mark every row invalid for something you can fix in the settings.",
+   "watch": "Line 135 uses `%v` on purpose. `%w` would keep the field errors recognisable inside the hold; `%v` turns them into plain text.",
+   "lines": {
+    "137": "Errors from `Build` are about this row and are returned as they are."
+   }
+  },
+  {
+   "from": 141,
+   "to": 154,
+   "title": "Open the signer only when needed",
+   "note": "Version 0.9 documents are not signed, so for them no signer is touched. Otherwise: a remembered PIN failure stops here, and a signer that is not yet open is opened and kept for the next row.",
+   "why": "Opening late means a pass with nothing to sign never asks for the token.",
+   "lines": {
+    "143": "The latch: after one PIN failure, do not try again.",
+    "148": "The certificate is chosen by thumbprint (a fingerprint), for the Windows store.",
+    "150": "`s.hold` decides what to remember and returns a queue hold."
+   }
+  },
+  {
+   "from": 155,
+   "to": 166,
+   "title": "Sign and return the bytes",
+   "note": "An optional setting picks the algorithm name, then `invoice.Sign` checks the certificate's dates, signs, and returns the finished JSON. The runner stores exactly these bytes and sends them.",
+   "go": "`options...` passes a slice as separate arguments. `[]cades.Option` holds optional settings for the signature.",
+   "lines": {
+    "160": "The current time is both the validity check and the signing time."
+   }
+  },
+  {
+   "from": 167,
+   "to": 176,
+   "title": "hold: close, and remember a bad PIN",
+   "note": "Every signer failure closes the signer. A missing token can then be plugged back in and picked up in a later pass. A wrong or blocked PIN is remembered in `pinFailure`, which nothing clears.",
+   "why": "The only way to try another PIN is to save new settings and call `New`, so retries can never lock the token by themselves.",
+   "go": "`errors.Is` finds an error even when it has been wrapped with extra text.",
+   "lines": {
+    "174": "`queue.Hold` tells the runner this concerns every row."
+   }
+  },
+  {
+   "from": 177,
+   "to": 185,
+   "title": "Name the problem: the token",
+   "note": "Turns go-eta's signer errors into the short names declared in `port.go`: wrong PIN, blocked PIN, no token.",
+   "go": "`switch` without a value runs the first `case` whose condition is true."
+  },
+  {
+   "from": 186,
+   "to": 193,
+   "title": "Name the problem: the rest",
+   "note": "A cancelled PIN prompt and an expired certificate get names too. Anything else gives an empty string.",
+   "lines": {
+    "188": "This one comes from the `invoice` package, which checks the certificate dates.",
+    "193": "Closes the invoice block opened by the template."
+   }
+  },
+  {
+   "from": 194,
+   "to": 200,
+   "title": "A receipt pass",
+   "note": "`RunReceipts` mirrors the invoice pass: one call to the runner, translated by `report`.",
+   "lines": {
+    "194": "Opens the receipt-only part."
+   }
+  },
+  {
+   "from": 201,
+   "to": 209,
+   "title": "Reading numbers",
+   "note": "`IssueReceipt` begins by defining `number`, which turns text such as `\"11.40\"` into `eta.Amount`, go-eta's exact decimal money type, and records a problem if it is not a number.",
+   "why": "Collecting problems instead of stopping at the first lets the cashier fix all bad numbers at once.",
+   "go": "The closure `number` appends to `problems`, a variable of the surrounding function.",
+   "lines": {
+    "202": "An empty list so far.",
+    "206": "`field` says which input was bad, for example `lines[0].quantity`."
+   }
+  },
+  {
+   "from": 210,
+   "to": 221,
+   "title": "Map the sale to go-eta's input",
+   "note": "Your `Sale` is copied field by field into `receipt.Input`. If `ReturnOf` holds the uuid of an earlier sale, this becomes a **return** receipt that refers to it.",
+   "lines": {
+    "212": "`PreviousUUID` continues the chain.",
+    "215": "The country is fixed to Egypt."
+   }
+  },
+  {
+   "from": 222,
+   "to": 233,
+   "title": "The lines",
+   "note": "Each sale line becomes a receipt line with one tax of type `T1`, which is VAT. `TaxInclusive: true` tells go-eta the price already contains that tax, so it works out the price without it. Bad numbers stop here.",
+   "watch": "Line 228 is written `{ {Type` with a space. In a template `{{` starts an instruction, so the space keeps the engine from reading Go's braces as one. `gofmt` removes it in the generated file.",
+   "go": "`fmt.Sprintf` builds text; `%d` inserts the line's position.",
+   "lines": {
+    "231": "`len` counts the collected problems."
+   }
+  },
+  {
+   "from": 234,
+   "to": 241,
+   "title": "Build and translate errors",
+   "note": "`receipt.Build` computes totals, the uuid and the bytes. Its field errors are copied one by one into your `ValidationError`.",
+   "go": "`errors.As(err, &fields)` asks whether the error is of the type of `fields` and, if so, fills it in.",
+   "lines": {
+    "236": "True when the problem is in the document itself."
+   }
+  },
+  {
+   "from": 242,
+   "to": 248,
+   "title": "Return the receipt",
+   "note": "The result carries the uuid, the bytes to store, the total and the QR text. Nothing was sent: your application now stores the row, and a later pass sends it.",
+   "lines": {
+    "243": "Any other failure is passed on unchanged.",
+    "246": "The QR text is built from the portal address, uuid, time, total and the seller's registration number.",
+    "248": "Closes the receipt block opened by the template."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "The token's PIN is wrong and 20 invoices are waiting. How often is the PIN tried by this service?",
+   "options": [
+    "20 times per pass",
+    "Once, after which the service stops using the signer",
+    "Once per pass",
+    "Never, the PIN is checked by `New`"
+   ],
+   "answer": 1,
+   "why": "`hold` stores the failure in `pinFailure`, and later rows and passes return it without opening the signer."
+  }
+ ],
+ "try": "Check that a receipt-only seam has no signing code (from the repository root): `d=$(mktemp -d) && printf 'module example.com/app\\n\\ngo 1.26.0\\n' > $d/go.mod && go build -o $d/eta-init ./cmd/eta-init && (cd $d && ./eta-init -kind receipt -dir tax >/dev/null && { grep -c signer tax/eta_on.go || true; })` prints 0."
+}

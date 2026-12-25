@@ -1,0 +1,15 @@
+{
+"path": "LICENSE",
+"title": "What others may do with the code",
+"summary": "The MIT License, a short and permissive open source licence.",
+"before": [],
+"segments": [
+ {"from": 1, "to": 3, "title": "Name and owner",
+  "note": "The licence type and the copyright holder."},
+ {"from": 4, "to": 13, "title": "The permission",
+  "note": "Anyone may use, change, share and sell the software, on one condition: the copyright notice and this permission text travel with copies of it or of substantial parts."},
+ {"from": 14, "to": 21, "title": "No warranty",
+  "note": "The software comes **as is**: no promise that it works or is fit for a purpose, and the authors are not liable for damage. For a library that has only been tested against fakes and SDK samples, take that seriously and test your own use."}
+],
+"quiz": []
+}

@@ -1,0 +1,436 @@
+{
+ "path": "cades/cades.go",
+ "title": "Building the sealed envelope",
+ "summary": "An invoice for the Egyptian Tax Authority (ETA) carries a signature in a precise, old and very strict format called **CAdES-BES**. This package builds it from the document's bytes and a `signer.Signer`, and can also check one. The `invoice` package calls it. It matches the signed sample in ETA's official developer kit (SDK), but it has not been confirmed against the real ETA.",
+ "before": [
+  "A **digest** is a short fingerprint of data (here SHA-256, always 32 bytes); a **signature** is that fingerprint sealed with a private key, checkable with the public key in the **certificate**.",
+  "**ASN.1** is a grammar for describing structured data, and **DER** is one exact way to write it as bytes: every item is a label (tag), a length, then the content, like nested boxes each with a sticker saying what is inside and how big it is.",
+  "**CMS** is the standard envelope that carries a signature together with the facts needed to check it; **CAdES-BES** is a stricter profile of CMS that also pins down which certificate signed.",
+  "An **OID** (object identifier) is a globally registered number written with dots, used as the unambiguous name of a thing, like a product barcode."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 5,
+   "title": "What this package is",
+   "note": "The signature is **detached**: the envelope holds the seal and the facts about it, but not a copy of the document. Think of a signed slip that refers to a parcel by its fingerprint, sent alongside the parcel.\n\nThe comment is honest about the limit: it matches ETA's published sample, nothing more is proven.",
+   "go": "A comment directly above `package cades` documents the package."
+  },
+  {
+   "from": 6,
+   "to": 14,
+   "title": "Imports: bytes and cryptography",
+   "note": "`crypto/...` does the maths, `x509` reads certificates, `bytes` compares byte lists. `encoding/asn1` is the important one: it turns Go structs into DER bytes and back.",
+   "go": "`context` carries cancellation and time limits into slow calls, such as asking a token to sign."
+  },
+  {
+   "from": 15,
+   "to": 25,
+   "title": "Imports: the rest",
+   "note": "`base64` turns bytes into printable text for JSON. `big` holds huge numbers (certificate serial numbers). `slices` and `sort` help with lists. The one import from this module is `signer`, which does the actual private-key work.",
+   "lines": {
+    "23": "This package never touches a private key itself."
+   }
+  },
+  {
+   "from": 26,
+   "to": 33,
+   "title": "Names by number: content and attributes",
+   "note": "Each OID names one concept in the envelope. The first three say what kind of content something is: `signedData` (a signed envelope), `data` (plain bytes), `digestedData` (content described by a digest).\n\nThe next three name **signed attributes**, which are labelled facts that get signed along with the fingerprint: the content type, the fingerprint of the document, and the signing time.",
+   "go": "`asn1.ObjectIdentifier{1, 2, ...}` is a list of integers. Lower-case names stay private to the package.",
+   "lines": {
+    "28": "Marks the outer envelope as a signature.",
+    "29": "Plain, unstructured bytes.",
+    "30": "The content type ETA's sample uses.",
+    "31": "The attribute saying what kind of content was signed.",
+    "32": "The attribute holding the document's fingerprint.",
+    "33": "The attribute with the claimed time of signing."
+   }
+  },
+  {
+   "from": 34,
+   "to": 42,
+   "title": "Names by number: algorithms",
+   "note": "These name the methods used: SHA-256 for fingerprints and several signature algorithms for RSA and ECDSA keys. `oidAttrSigningCertV2` names the attribute that ties the signature to one certificate.\n\n`asn1Null` is the ASN.1 way to write \"no parameters\", which RSA algorithm names are written with. The last line is a ready-made error.",
+   "go": "`asn1.RawValue` is a piece of ASN.1 you describe yourself: its class, tag and content bytes. A **tag** is the label saying what kind of box this is.",
+   "lines": {
+    "34": "The signing-certificate-v2 attribute: the thing that makes plain CMS into CAdES-BES here.",
+    "35": "The fingerprint method.",
+    "36": "Signature algorithm name for RSA, the default.",
+    "37": "The other RSA name.",
+    "38": "ECDSA with SHA-256.",
+    "39": "An empty value of type NULL."
+   }
+  },
+  {
+   "from": 43,
+   "to": 48,
+   "title": "The content type, shared safely",
+   "note": "The envelope declares what kind of content was signed (the **eContentType**). ETA's reference signer, written in .NET, uses `digestedData`, so this code does too, and writes the same value again as a signed attribute.",
+   "why": "Handing out a copy stops a caller from changing the package's own value by accident.",
+   "go": "`slices.Clone` makes a fresh copy of a list. An `ObjectIdentifier` is a list underneath, and lists in Go share memory unless copied.",
+   "lines": {
+    "47": "Callers, such as tests, can ask which content type is used."
+   }
+  },
+  {
+   "from": 49,
+   "to": 62,
+   "title": "Small building blocks",
+   "note": "Each struct describes one box, field by field, in the order it appears in DER. `algorithmIdentifier` is a method name plus optional settings. `issuerAndSerial` names a certificate by who issued it and its number. `attribute` is one labelled fact: a name and a set of values.",
+   "why": "`asn1.Marshal` writes struct fields in the order you declare them, so the Go types double as the format specification.",
+   "go": "The text `asn1:\"optional\"` is a **struct tag**, an instruction to the library: this field may be absent.",
+   "lines": {
+    "51": "`Parameters` may be absent.",
+    "55": "Kept as raw bytes, copied exactly from the certificate.",
+    "56": "`*big.Int`: serial numbers can be far longer than a normal integer.",
+    "61": "A set of values, kept raw."
+   }
+  },
+  {
+   "from": 63,
+   "to": 75,
+   "title": "One signer's section",
+   "note": "`encapContentInfo` says what was signed and, being detached, has only the type and no content.\n\n`signerInfo` is the heart: a format version, **who** signed (`SID`), which fingerprint method, the signed attributes, which signature method, and the signature bytes.",
+   "lines": {
+    "66": "No content field at all: that is what detached means.",
+    "70": "`SID` is the signer identifier.",
+    "72": "Raw, because the code encodes the attributes itself and needs exact control of the bytes.",
+    "74": "The signature bytes themselves."
+   }
+  },
+  {
+   "from": 76,
+   "to": 89,
+   "title": "The envelope itself",
+   "note": "Picture two nested boxes. The outer `contentInfo` just says \"inside is signed data\". The inner `signedData` lists the fingerprint methods used, the content type, the certificate, and the signers.\n\nA **SET** is an unordered collection, a **SEQUENCE** an ordered one. `[0]` is a custom label meaning \"the field in slot 0 of this box\".",
+   "go": "`[]signerInfo` with `asn1:\"set\"` asks for the SET label instead of the usual SEQUENCE.",
+   "lines": {
+    "79": "A list of the fingerprint methods used.",
+    "81": "`tag:0` puts the certificate list under label `[0]`.",
+    "82": "One entry per signer; this package writes one.",
+    "87": "**EXPLICIT** means the content is wrapped in an extra box labelled `[0]`, which the code builds itself."
+   }
+  },
+  {
+   "from": 90,
+   "to": 96,
+   "title": "Binding the certificate: the fingerprint",
+   "note": "The next structs form the **signing-certificate-v2** attribute, defined in RFC 5035. Each entry holds the fingerprint of a certificate, plus its issuer and serial number.",
+   "why": "Without it, someone could swap in another certificate with the same public key. Because this attribute is signed, the choice of certificate is sealed too.",
+   "lines": {
+    "92": "The format has a field for the hash method, with SHA-256 as its default; DER leaves defaults out, so the struct has no such field.",
+    "93": "SHA-256 of the whole certificate."
+   }
+  },
+  {
+   "from": 97,
+   "to": 105,
+   "title": "Binding the certificate: issuer and list",
+   "note": "`issuerSerial` repeats who issued the certificate and its number. `signingCertificateV2` is the attribute value: a list of entries, of which this package writes one.",
+   "lines": {
+    "98": "A list of \"general names\"; here exactly one, a directory name, labelled `[4]`."
+   }
+  },
+  {
+   "from": 106,
+   "to": 117,
+   "title": "An optional switch",
+   "note": "RSA signatures can be labelled two ways in the envelope: `rsaEncryption` (the default, as ETA's signed sample does) or `sha256WithRSAEncryption` (as ITIDA's document \"Digital Signature Format for E-Invoice\" v1.1 does). The signature bytes are identical; only the name differs.",
+   "go": "This is the **functional options** pattern: `Sign` accepts any number of small functions, each adjusting a settings struct. New switches can be added without breaking existing calls.",
+   "lines": {
+    "116": "Returns a function that, when run, sets one flag."
+   }
+  },
+  {
+   "from": 118,
+   "to": 129,
+   "title": "Sign: the plan",
+   "note": "The recipe in the comment is the key to the whole function: (1) fingerprint the data, (2) make a list of signed attributes that includes that fingerprint, (3) fingerprint **the list**, (4) have the signer sign that second fingerprint, (5) pack everything.\n\nSo the signature covers the document only through the attributes, which also seal the time and the certificate.",
+   "go": "`opts ...Option` is a **variadic** parameter: zero or more values, received as a list.",
+   "lines": {
+    "126": "Start from default settings.",
+    "127": "Apply every option to the settings."
+   }
+  },
+  {
+   "from": 130,
+   "to": 141,
+   "title": "Fingerprints and algorithm",
+   "note": "Take the signer's certificate, then compute two SHA-256 digests: one of the document bytes, one of the certificate itself. Then pick the signature algorithm name to suit the key.",
+   "go": "`sha256.Sum256` returns a fixed array of 32 bytes.",
+   "lines": {
+    "132": "A signer without a certificate cannot be named in the envelope.",
+    "134": "The **message digest**: the document's fingerprint.",
+    "135": "`cert.Raw` is the certificate's exact DER bytes.",
+    "137": "The algorithm name entry for SHA-256.",
+    "138": "Depends on the key and the option."
+   }
+  },
+  {
+   "from": 142,
+   "to": 154,
+   "title": "Build signing-certificate-v2",
+   "note": "First wrap the issuer's name in the label `[4]`, which means \"this general name is a directory name\". Then build the attribute value: certificate fingerprint, issuer and serial.",
+   "go": "**Marshal** means turning a Go value into bytes. `FullBytes` tells the library: these bytes are already complete DER, copy them as they are.",
+   "lines": {
+    "143": "Context-specific class, tag 4, **compound** (it contains further boxes).",
+    "147": "Encode the attribute value.",
+    "148": "`certHash[:]` turns the fixed array into a slice.",
+    "149": "The issuer name from step one, and the serial number."
+   }
+  },
+  {
+   "from": 155,
+   "to": 163,
+   "title": "The four signed attributes",
+   "note": "A list of name and value pairs: content type, signing time, message digest and signing certificate.",
+   "go": "`[]struct{...}{...}` declares a throwaway struct type and fills a list of it. `any` means a value of any type.",
+   "lines": {
+    "159": "Must equal the envelope's content type; `Verify` checks this.",
+    "160": "The time in UTC with fractions of a second cut off.",
+    "162": "Already encoded above, so it is passed through as raw bytes."
+   }
+  },
+  {
+   "from": 164,
+   "to": 175,
+   "title": "Encode each attribute",
+   "note": "For every pair: encode the value, then build the attribute as name plus a **SET** holding that one value, and keep the resulting bytes.",
+   "go": "`for _, a := range attrs` visits each element, ignoring its position. `append` adds to a list. `[][]byte` is a list of byte lists.",
+   "lines": {
+    "166": "Encode the value alone first.",
+    "170": "Universal class, SET tag: a standard ASN.1 set, built by hand around the encoded value."
+   }
+  },
+  {
+   "from": 176,
+   "to": 184,
+   "title": "Sort, join, wrap",
+   "note": "DER demands one single spelling for any data. For a SET that means the elements are sorted by their bytes. Then they are joined and wrapped in a SET box, and **those** bytes are what gets signed.",
+   "why": "A verifier recomputes the fingerprint from the bytes. If the order or label differed, the fingerprint would differ and the signature would look forged.",
+   "go": "`sort.Slice` sorts using your own \"is item i before item j?\" function, written here as an inline function (a **closure**).",
+   "watch": "Inside the envelope the same attributes are labelled `[0]` instead of SET. The standard says to sign the SET form. Mixing these up is the classic CMS bug.",
+   "lines": {
+    "178": "Glue the encoded attributes end to end.",
+    "181": "Wrap them in the SET label (byte `0x31`)."
+   }
+  },
+  {
+   "from": 185,
+   "to": 193,
+   "title": "Sign, then check our own work",
+   "note": "Fingerprint the SET bytes, ask the signer to sign, then immediately verify the result with the certificate's public key.",
+   "why": "If a token signed with a different key than the certificate shows, you find out here, not after sending.",
+   "lines": {
+    "185": "The fingerprint that gets signed.",
+    "186": "The only moment the private key is used.",
+    "190": "`signer.Verify` needs only the public key."
+   }
+  },
+  {
+   "from": 194,
+   "to": 197,
+   "title": "The version number",
+   "note": "The CMS standard (RFC 5652) says the envelope is version 3 when the content type is not plain `data`. Since the type here is `digestedData`, the result is always 3; the condition documents the rule.",
+   "go": "`.Equal` compares two identifiers element by element.",
+   "lines": {
+    "195": "Always true here."
+   }
+  },
+  {
+   "from": 198,
+   "to": 211,
+   "title": "Fill in the envelope",
+   "note": "All the pieces are placed in the structs: fingerprint method, content type, the certificate, and one signer section naming that certificate by issuer and serial.",
+   "lines": {
+    "200": "The list holds one method.",
+    "201": "Only the type: no content inside.",
+    "202": "Only the signer's own certificate is embedded, under label `[0]`. No chain of issuer certificates.",
+    "204": "The signer section has its own version, 1, the one for naming a certificate by issuer and serial.",
+    "205": "Names the certificate without repeating it.",
+    "207": "The same attributes as signed, but relabelled `[0]` as the format requires.",
+    "209": "The signature from the signer."
+   }
+  },
+  {
+   "from": 212,
+   "to": 218,
+   "title": "Seal the outer box",
+   "note": "Encode `signedData`, wrap it in the explicit `[0]` box inside `contentInfo` marked as signed data, and encode that. The result is the finished signature in DER.",
+   "lines": {
+    "216": "The outermost layer: what type, and the content."
+   }
+  },
+  {
+   "from": 219,
+   "to": 228,
+   "title": "As text for JSON",
+   "note": "A JSON document can only hold text, so the binary signature is converted to **base64**, a way of spelling any bytes with letters, digits, `+` and `/`.",
+   "go": "`opts...` passes a list on as separate variadic arguments.",
+   "lines": {
+    "222": "Do the real work.",
+    "226": "`StdEncoding` is the standard base64 alphabet."
+   }
+  },
+  {
+   "from": 229,
+   "to": 241,
+   "title": "Name the algorithm",
+   "note": "Chooses the label by key type. RSA uses one of its two names with a NULL parameter; ECDSA uses `ecdsa-with-SHA256` with no parameter at all. Anything else is rejected.",
+   "go": "`switch cert.PublicKey.(type)` branches on the actual type stored in the field.",
+   "lines": {
+    "232": "The caller asked for the other name.",
+    "237": "No parameters for ECDSA.",
+    "239": "For any other key type."
+   }
+  },
+  {
+   "from": 242,
+   "to": 253,
+   "title": "What Verify reports",
+   "note": "The facts read back from a signature: the certificate, algorithm, content type, document fingerprint, signing time and certificate fingerprint.",
+   "lines": {
+    "250": "The time the signer claimed; it is the signer's own clock, not a trusted timestamp."
+   }
+  },
+  {
+   "from": 254,
+   "to": 268,
+   "title": "Verify: open the outer box",
+   "note": "`Verify` takes the signature and the data it should cover. First decode the outer box, refuse leftover bytes, and confirm it says signed data.",
+   "watch": "`Verify` does **not** judge whether the certificate is in date or issued by a trusted authority. It proves the pieces agree with each other, not that the signer is who they claim.",
+   "go": "`Unmarshal` is the reverse of `Marshal`: bytes into a struct. It returns any unused bytes as `rest`. `switch x := f(); { ... }` runs the call first, then tries each `case` condition in turn.",
+   "lines": {
+    "266": "The outer label must say signed data.",
+    "260": "Decode, then decide between the two failures below.",
+    "262": "`%w` keeps the decoder's own error inside this one."
+   },
+   "why": "The two failures give different messages: a decoding error is passed on with `%w`, and leftover bytes are called trailing data, so you can tell why a signature was refused."
+  },
+  {
+   "from": 269,
+   "to": 282,
+   "title": "Verify: the inner box",
+   "note": "Decode the signed data, insist on exactly one signer, and parse the embedded certificates. Certificates that cannot be parsed and no certificate at all are two separate errors.",
+   "lines": {
+    "270": "`Content.Bytes` is what is inside the `[0]` wrapper.",
+    "273": "This package handles one signer only.",
+    "276": "Parses one or several certificates laid end to end.",
+    "280": "Parsing nothing is not an error for Go, so it is checked here."
+   }
+  },
+  {
+   "from": 283,
+   "to": 292,
+   "title": "Verify: find the signer's certificate",
+   "note": "The signer section names a certificate by issuer and serial number. The code looks for the embedded one matching both.",
+   "go": "`Cmp` returns 0 when two big numbers are equal; `bytes.Equal` compares byte lists.",
+   "lines": {
+    "286": "Both the number and the issuer must match."
+   }
+  },
+  {
+   "from": 293,
+   "to": 305,
+   "title": "Verify: the algorithm must fit the key",
+   "note": "An RSA certificate must come with one of the two RSA names; an ECDSA certificate with the ECDSA name.",
+   "why": "Accepting a label that does not match the key would accept malformed signatures.",
+   "lines": {
+    "296": "Either RSA name is accepted.",
+    "300": "Only one name for ECDSA."
+   }
+  },
+  {
+   "from": 306,
+   "to": 314,
+   "title": "Verify: read the attributes one by one",
+   "note": "`rest` starts as the whole attribute content. Each turn decodes one attribute and leaves the remainder, until nothing is left, like eating a row of sweets one at a time.",
+   "go": "`for len(rest) > 0` is Go's while loop. `var a attribute` declares a fresh empty value each turn.",
+   "lines": {
+    "311": "Decode one attribute; `rest` moves past it."
+   }
+  },
+  {
+   "from": 315,
+   "to": 321,
+   "title": "Verify: keep the simple ones",
+   "note": "For each known name, decode the value inside its SET straight into the report: content type, message digest and signing time.",
+   "go": "A `switch` with no value picks the first `case` that is true. `if ...; cond` runs a statement before testing.",
+   "lines": {
+    "317": "`&out.ContentType` gives the decoder the place to write.",
+    "319": "The fingerprint the signature claims.",
+    "321": "The claimed signing time."
+   }
+  },
+  {
+   "from": 322,
+   "to": 331,
+   "title": "Verify: the certificate attribute",
+   "note": "The certificate attribute is a nested structure, so it is decoded into a variable first and its fingerprint copied out. Unknown attributes are ignored. Any decoding error stops the check.",
+   "go": "`if _, err = ...; cond` runs a statement before testing the condition.",
+   "lines": {
+    "325": "Take the fingerprint from the first certificate entry."
+   }
+  },
+  {
+   "from": 332,
+   "to": 342,
+   "title": "Verify: three agreements",
+   "note": "The content type attribute must match the envelope's, the document's SHA-256 must equal the message-digest attribute, and the certificate's SHA-256 must equal the one in signing-certificate-v2.",
+   "why": "The second check is what detects a changed document; the third detects a swapped certificate.",
+   "lines": {
+    "332": "Compare with what the envelope declared.",
+    "335": "Fingerprint the data we were given.",
+    "336": "If one character of the document changed, this fails.",
+    "339": "Fingerprint the embedded certificate."
+   }
+  },
+  {
+   "from": 343,
+   "to": 349,
+   "title": "Verify: the signature itself",
+   "note": "Relabel the attributes as a SET again, hash them and check the signature with the public key. Only if all of this passes is the report returned.",
+   "lines": {
+    "343": "Rebuilds the exact bytes that were signed.",
+    "345": "Check with the public key."
+   }
+  }
+ ],
+ "quiz": [
+  {
+   "q": "What does the private key actually sign?",
+   "options": [
+    "The document bytes directly",
+    "The SHA-256 of the DER SET of signed attributes, one of which is the document's SHA-256",
+    "The base64 text of the certificate",
+    "The whole finished CMS envelope"
+   ],
+   "answer": 1,
+   "why": "The document is covered indirectly, through the message-digest attribute, together with the time and certificate."
+  },
+  {
+   "q": "What does it mean that the signature is detached?",
+   "options": [
+    "It is stored on a token",
+    "The certificate is left out",
+    "It does not include a copy of the signed content",
+    "It can be checked without the document"
+   ],
+   "answer": 2,
+   "why": "The verifier must be given the document bytes separately, which is why `Verify` takes `data`."
+  },
+  {
+   "q": "`Verify` succeeds on a signature made with a self-signed, expired certificate. Is that expected?",
+   "options": [
+    "Yes: it checks consistency, not validity dates or who issued the certificate",
+    "No: it rejects expired certificates",
+    "No: it contacts the certificate authority",
+    "Yes, but only for ECDSA"
+   ],
+   "answer": 0,
+   "why": "The function's comment says it does not judge validity period or issuer."
+  }
+ ],
+ "try": "Peel open the signature in ETA's official signed sample and see the boxes and names (needs `openssl`): `grep '\"value\"' testdata/one-doc-I.json | cut -d'\"' -f4 | sed 's/\\\\u002B/+/g' | base64 -d | openssl asn1parse -inform DER -i`"
+}

@@ -1,0 +1,133 @@
+{
+ "path": "invoice/api_test.go",
+ "title": "The API and the queue against a fake ETA",
+ "summary": "Tests that drive the invoice calls, the queue and `Lookup` against local fake servers: the shared one from `etatest` and a tiny one that returns fixed text. They show how the pieces are meant to be used, including the lost-answer case.",
+ "before": [
+  "A **test** is a function starting with `Test` that `go test` runs; it fails by calling methods on `t`.",
+  "A **fake** is a stand-in server running inside the test, so no network or real ETA is involved.",
+  "These tests show what the code does with the fakes; they say nothing certain about the real ETA."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 30,
+   "title": "Setup: a fake server and a client",
+   "note": "The file is in package `invoice_test`, so it uses `invoice` only through its exported names, like any user. `fake` starts the fake ETA and a client pointed at it.",
+   "go": "`t.Helper()` marks a helper, so failure messages point at the caller's line.",
+   "lines": {
+    "25": "A negative interval turns off the pauses between calls, so tests run fast."
+   }
+  },
+  {
+   "from": 31,
+   "to": 68,
+   "title": "Submit, details, errors and throttling",
+   "note": "Two tiny documents are sent; the fake is told to reject one. Version 0.9 is used because it needs no signature. Then details are read, the status is switched to `Invalid` to check `Errors`, and a 429 (too many requests) is forced.",
+   "why": "The throttling check shows that a 429 comes back as an `*eta.APIError` that says it is temporary and how long to wait.",
+   "go": "`errors.As` looks for an error of a given type inside `err` and, if found, stores it in `ae`."
+  },
+  {
+   "from": 69,
+   "to": 94,
+   "title": "Recent, cancel and refused batches",
+   "note": "`Recent` lists only the accepted document. Cancelling needs a reason. `TokenCalls` equal to 1 shows one login token served every call. Then four bad batches must all be refused: empty, too many, too big and not JSON.",
+   "go": "Ranging over a `map` of name to input is a compact way to run several cases. `slices.Repeat` builds a list by repeating another."
+  },
+  {
+   "from": 95,
+   "to": 120,
+   "title": "A tiny in-memory store",
+   "note": "`memStore` plays your database table: a list of IDs for the order, the rows, and their errors. `list` returns up to `limit` rows that pass a test."
+  },
+  {
+   "from": 121,
+   "to": 141,
+   "title": "The three store methods",
+   "note": "`Due`, `ToPoll` and `Save` make it a `queue.Store`. `Save` copies the body with `bytes.Clone` and only overwrites the UUID when one is given, as `queue.Update` asks.",
+   "go": "`_` in the parameter list means the context is accepted and ignored."
+  },
+  {
+   "from": 142,
+   "to": 169,
+   "title": "The lost answer",
+   "note": "Two rows are prepared and signed through `Prepare`. `LoseResponse` makes the fake accept the batch and then cut the connection. The rows must still be `Pending`, with one attempt counted and the signed body stored.",
+   "why": "This is the case the whole queue design exists for.",
+   "go": "`&queue.Runner{...}` builds a struct and takes its address. A function value can be a field, here `Now` and `Prepare`."
+  },
+  {
+   "from": 170,
+   "to": 201,
+   "title": "Same bytes, and no second send",
+   "note": "The bytes the fake received must be exactly the envelope around the two stored bodies, with `& <fittings>` unescaped. An hour later, the second pass finds both documents by lookup and marks them valid. There is still only one submission and two prepares.",
+   "watch": "`srv.Mu` guards the fake's fields. The first check sits in a small function of its own, so the lock is released at the end of it, before the second pass needs the server, and also if `t.Fatalf` ends the test there.",
+   "go": "A **mutex** is a lock that lets one goroutine (a lightweight thread) at a time use some data. `defer` runs a call when the function ends. `func() { ... }()` declares a function and calls it at once."
+  },
+  {
+   "from": 202,
+   "to": 229,
+   "title": "Refusals in one batch",
+   "note": "Looking up on an empty server gives `ErrNotFound`. A batch of four rows then shows each outcome: accepted, duplicate internal ID, rejected by ETA, unreadable body."
+  },
+  {
+   "from": 230,
+   "to": 243,
+   "title": "Lookup basics",
+   "note": "`Lookup` finds the first document, treats another issue time as not found, and turns a server failure into an error that is **not** \"not found\".",
+   "go": "`errors.Is` checks whether an error is, or wraps, a particular value."
+  },
+  {
+   "from": 244,
+   "to": 257,
+   "title": "Dead matches",
+   "note": "The stored document is turned `Invalid`, then `Cancelled`. `Lookup` must report that state rather than say not found, and only the invalid case carries an error."
+  },
+  {
+   "from": 258,
+   "to": 280,
+   "title": "More than one page",
+   "note": "101 documents share an internal ID and only one has the wanted time. Search returns newest first, 100 per page, so the wanted one is on page two. `Lookup` must follow the continuation token (the bookmark to the next page) to find it.",
+   "go": "`for range 100` repeats 100 times."
+  },
+  {
+   "from": 281,
+   "to": 314,
+   "title": "Decline, raw, PDF, search pacing",
+   "note": "Checks the two decline addresses, the raw and PDF downloads, and pacing: with a one-hour search interval, `GetDetails` still answers at once, while a second search hits the 200 ms deadline.",
+   "go": "`context.WithTimeout` gives a context that expires by itself; `cancel` releases it."
+  },
+  {
+   "from": 315,
+   "to": 350,
+   "title": "A server that says whatever you want",
+   "note": "`searchFake` serves a token, one fixed search answer and one fixed details answer. `TestLookupAnswers` builds rows and pages as text to feed it odd shapes the big fake never produces.",
+   "go": "`httptest.NewServer` starts a real local HTTP server around your function. `t.Cleanup` closes it when the test ends."
+  },
+  {
+   "from": 351,
+   "to": 384,
+   "title": "Which answers count",
+   "note": "With several matches a live one wins, and `Cancelled` beats `Invalid`. An empty result is `ErrNotFound`. Nine broken answers, from a missing issuer to a missing token, must each be an error other than not found.",
+   "why": "Any of these read as \"not found\" would make the queue send the document a second time."
+  },
+  {
+   "from": 385,
+   "to": 397,
+   "title": "Empty answers are errors",
+   "note": "The server replies `{}` to everything. `Recent`, `GetDetails` and `GetSubmission` must all return an error."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "In `TestQueueWithInvoices`, what makes the second pass avoid sending the documents again?",
+   "options": [
+    "The rows have `Attempts` above zero, so each is looked up first and found",
+    "The fake rejects any second submission",
+    "`Prepare` returns an error the second time",
+    "The rows were already marked `Submitted`"
+   ],
+   "answer": 0,
+   "why": "The first pass recorded the attempt before sending. The rows are still `Pending`, so the lookup is what prevents a resend."
+  }
+ ],
+ "try": "Run only the lookup tests and read their names: `go test ./invoice -run TestLookup -v`."
+}

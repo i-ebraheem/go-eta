@@ -1,0 +1,23 @@
+{
+ "path": "doctypes/doctypes_test.go",
+ "title": "Document types against a fake ETA",
+ "summary": "Tests `List`, `Get`, `GetVersion` and the choice of parameters by date, using a local fake server, and checks that unrecognised answers are errors.",
+ "before": [
+  "The sample JSON here was written for the test; it is not a recording of the real ETA."
+ ],
+ "segments": [
+  {"from": 1, "to": 15, "title": "Setup", "note": "An external test package. `encoding/base64` is used to prepare a schema the way ETA would send it."},
+  {"from": 16, "to": 38, "title": "A fake ETA from a map",
+   "note": "You give it answers keyed by method and path, such as `GET /api/v1.0/documenttypes`. It hands out a token on the sign in path and answers 404 for anything unlisted."},
+  {"from": 39, "to": 42, "title": "A shared piece of JSON",
+   "note": "The start of a document type object. It is deliberately left unclosed, so tests can append more keys and the closing brace."},
+  {"from": 43, "to": 62, "title": "Sample answers and the list",
+   "note": "Two time limits back to back (168 hours until 2023, 72 after) plus an unrelated parameter from 2030, and a version whose schema is Base64. The list must decode, with a zero `ActiveTo` from `null`."},
+  {"from": 63, "to": 81, "title": "Which limit, when",
+   "note": "One second before the change the answer is 168, at the change and five years later it is 72, and before the first period there is none. At the change only parameter 2 applies. The schema must come back decoded."},
+  {"from": 82, "to": 101, "title": "Strange answers are errors",
+   "note": "`{}`, a wrong key, an empty body and `null` must all fail for all three calls. A bare `[]` is different: a real, empty list."}
+ ],
+ "quiz": [],
+ "try": "`go test ./doctypes -v`"
+}

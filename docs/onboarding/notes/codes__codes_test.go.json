@@ -1,0 +1,112 @@
+{
+ "path": "codes/codes_test.go",
+ "title": "Proving the code calls against a pretend ETA",
+ "summary": "Tests for the EGS and GTIN checks and for almost every call in `codes/api.go` (reuse requests have their own file). They run a small local web server that plays ETA, so they show what the package sends and how it reads answers. They say nothing about how the real ETA behaves.",
+ "before": [
+  "A **test** is a function named `TestXxx` that `go test` runs; `t.Error` records a failure, `t.Fatal` records it and stops that test."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 16,
+   "title": "An outside view of the package",
+   "note": "The package is `codes_test`, not `codes`, so these tests can only use what your program could use. `net/http/httptest` provides throwaway web servers."
+  },
+  {
+   "from": 17,
+   "to": 33,
+   "title": "EGS codes",
+   "note": "Builds a code whose internal part contains a hyphen, splits it again, then lists eight broken codes that must all be refused: missing parts, a short or non-numeric RIN, a lower case prefix, a leading space, a trailing newline.",
+   "go": "`errors.As(err, &fe)` asks whether `err` is (or wraps) an `eta.FieldErrors` and copies it into `fe`."
+  },
+  {
+   "from": 34,
+   "to": 48,
+   "title": "Barcode numbers",
+   "note": "Four good numbers, one for each GTIN length, then bad ones paired with the error code expected: `check_digit` for a wrong last digit, `invalid` for a wrong length or a letter.",
+   "go": "A `map` literal used as a table of cases: the key is the input, the value the expectation."
+  },
+  {
+   "from": 49,
+   "to": 76,
+   "title": "The fake ETA",
+   "note": "`server` starts a local server that answers the sign in path `/connect/token` with a dummy token, records the method, path, query and body of any other call, and replies with the status and text you chose. It returns a real `eta.Client` pointed at it. `MinInterval: -1` switches off the client's own pause between requests so tests run fast.",
+   "go": "`t.Helper()` makes failures report the caller's line. `t.Cleanup` runs a function when the test ends."
+  },
+  {
+   "from": 77,
+   "to": 98,
+   "title": "Create sends the right bytes",
+   "note": "`item` builds a valid code whose start time is 02:00 in Cairo (UTC+2). The expected body shows `2027-01-01T00:00:00Z`, proving the conversion to UTC, and shows that empty optional fields are left out. The Arabic name `قارورة ماء` means \"water bottle\"."
+  },
+  {
+   "from": 99,
+   "to": 106,
+   "title": "An empty answer",
+   "note": "ETA documents no body, so an empty one must be success with `PassedCount` -1."
+  },
+  {
+   "from": 107,
+   "to": 138,
+   "title": "Refusals hidden in a success",
+   "note": "Seven answer shapes, all with status 200: failed items by code or by index, a list, a wrapped, flat or plain string error, and a count that is too small. Each must give exactly one failure with the expected position and code, and must keep the raw answer.",
+   "why": "This is the list of guesses the parser is built around; if ETA turns out to answer differently, this is where a new shape would be added."
+  },
+  {
+   "from": 139,
+   "to": 155,
+   "title": "Bad input is never sent",
+   "note": "The second item has a malformed code, no Arabic name and an end equal to its start: three errors, each naming `items[1]`. The fake server must have received nothing."
+  },
+  {
+   "from": 156,
+   "to": 183,
+   "title": "Searching your requests",
+   "note": "Runs once with a bare array and once with the wrapped form, checking the decoded row and the exact query string. Then `{\"message\":\"x\"}` and `null` must be errors, not empty results."
+  },
+  {
+   "from": 184,
+   "to": 199,
+   "title": "Searching published codes",
+   "note": "Checks the GS1 path, the escaping of the query (`a b` becomes `a+b`, colons become `%3A`), that `OnlyActive=false` is sent, and that a strange catalog name is refused."
+  },
+  {
+   "from": 200,
+   "to": 220,
+   "title": "Getting one code",
+   "note": "An item code containing `/` and `?` must arrive escaped, so it stays one path segment. Empty, `.` and `..` are refused, and a 404 must classify as not found."
+  },
+  {
+   "from": 221,
+   "to": 247,
+   "title": "Updates",
+   "note": "`UpdateRequest` must `PUT` to the request's ID without a `codeType`. `Update` must send ETA's long description names. Empty updates and empty requests are refused."
+  },
+  {
+   "from": 248,
+   "to": 257,
+   "title": "Errors from updates",
+   "note": "An error object inside a 200 becomes an `*eta.APIError`, and so does an ordinary 400 with its status kept."
+  },
+  {
+   "from": 258,
+   "to": 268,
+   "title": "A mistyped code type",
+   "note": "`Create` with the type `EG5` must return a field error on `items[0].codeType`, and the fake server must have received no request."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "What do these tests prove about the real ETA's answers?",
+   "options": [
+    "That they have exactly these seven shapes",
+    "Nothing: they only prove how this code reads the shapes it was written for",
+    "That the rate limits are respected",
+    "That EGS codes are approved automatically"
+   ],
+   "answer": 1,
+   "why": "Every server here is a fake written by the same project."
+  }
+ ],
+ "try": "Run the whole package with coverage: `go test -cover ./codes`"
+}

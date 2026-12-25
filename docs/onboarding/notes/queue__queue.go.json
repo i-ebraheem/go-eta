@@ -1,0 +1,299 @@
+{
+ "path": "queue/queue.go",
+ "title": "The queue's vocabulary",
+ "summary": "This file names everything the queue talks about: the states a document moves through, the row your application stores, what gets written back, and the interfaces you or the invoice and receipt packages implement. It contains almost no logic; `runner.go` supplies that. Read it first on the queue line.",
+ "before": [
+  "A **queue** here means rows in your own database table waiting to be sent to ETA, the Egyptian Tax Authority.",
+  "A Go `interface` is a list of methods. Any type that has them satisfies it, without saying so."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 6,
+   "title": "What the package is",
+   "note": "The package comment sets the boundaries. The queue owns no tables, no database transactions and no **goroutines** (Go's lightweight threads). You insert rows and you decide when to call `RunOnce`. It has only been tested against fakes, never against the real ETA.",
+   "why": "Because you insert the row inside your own transaction, a sale and its pending tax document are saved together or not at all. A library that started its own threads or tables would take that away.",
+   "go": "`package queue` names the package every file in this folder belongs to. A comment right above it is the package documentation."
+  },
+  {
+   "from": 7,
+   "to": 14,
+   "title": "Imports",
+   "note": "`context` for cancellation, `errors` for error values, `time`, and the root `eta` package for `eta.FieldError`."
+  },
+  {
+   "from": 15,
+   "to": 20,
+   "title": "Status: where a row is in its life",
+   "note": "A row starts `Pending`, becomes `Submitted` when ETA accepts it for checking, then gets a verdict. `Invalid` means the document itself was refused. `Rejected` means it was accepted and the receiver rejected it later.",
+   "go": "`type Status string` makes a new type based on text, so a plain string variable cannot be passed where a `Status` is expected by accident."
+  },
+  {
+   "from": 21,
+   "to": 29,
+   "title": "The six statuses",
+   "note": "These exact strings are what your table stores. Think of a parcel: waiting to be posted, posted, then delivered or returned.",
+   "go": "`const ( ... )` declares several fixed values together.",
+   "lines": {
+    "22": "Not yet accepted by ETA. It may already have been sent once.",
+    "23": "ETA took it and is checking it.",
+    "24": "ETA's checks passed.",
+    "25": "Refused: it will not be sent again.",
+    "26": "The other party turned it down.",
+    "27": "The issuer cancelled it."
+   }
+  },
+  {
+   "from": 30,
+   "to": 37,
+   "title": "Error codes, part 1",
+   "note": "When the runner itself writes a reason on a row, it uses these codes. Your application can show its own message for each. ETA's own refusals keep ETA's codes.",
+   "lines": {
+    "32": "A single document bigger than one request allows.",
+    "34": "ETA refused it but gave no reason.",
+    "35": "Wrong credentials or missing rights."
+   }
+  },
+  {
+   "from": 38,
+   "to": 45,
+   "title": "Error codes, part 2",
+   "note": "Most of these describe a delay, not a verdict: the row stays pending and will be tried again.",
+   "why": "Separate codes tell you who has to act. `unavailable` fixes itself, `prepare_failed` or `held` usually need you.",
+   "lines": {
+    "39": "ETA's answer did not list this row.",
+    "40": "Asking whether ETA already has it failed.",
+    "42": "Building the document failed.",
+    "43": "Building failed for a reason that concerns every row."
+   }
+  },
+  {
+   "from": 46,
+   "to": 49,
+   "title": "ErrNotFound",
+   "note": "A `Lookuper` returns this exact error when it is sure ETA does not have the document.",
+   "why": "It is the only lookup answer that leads to sending again. If a timeout counted as not found, a slow network would produce duplicates.",
+   "go": "An error made once with `errors.New` and compared with `errors.Is` is called a **sentinel** error."
+  },
+  {
+   "title": "Hold: a problem with everything",
+   "note": "`Prepare` wraps an error in `Hold` to say: this is not about one document. A signer that cannot sign, say. The runner then puts the row off, builds no other in that pass, and still sends rows that already have a body.",
+   "why": "Without it the runner would ask a broken signing token once per row, and a token with a wrong PIN locks itself. `TestHold` shows one call per pass.",
+   "from": 50,
+   "to": 60,
+   "lines": {
+    "55": "So you can write return Hold(err) without checking err first."
+   }
+  },
+  {
+   "title": "The type behind Hold",
+   "note": "A tiny private error type that remembers the original error. Its only job is to be recognisable, so the runner can ask: is this a hold?",
+   "go": "A type with an `Error() string` method is an error. An `Unwrap()` method lets `errors.Is` and `errors.As` see the error inside.",
+   "from": 61,
+   "to": 65,
+   "lines": {
+    "61": "Lower case: other packages can only create one through Hold."
+   }
+  },
+  {
+   "from": 66,
+   "to": 69,
+   "title": "ErrBusy",
+   "note": "A Runner runs one pass at a time. A second call while one is running gets this error at once.",
+   "why": "Your timer may fire again before a slow pass ends. Ignoring `ErrBusy` is usually the right response."
+  },
+  {
+   "from": 70,
+   "to": 81,
+   "title": "Phases of a cancellation or rejection",
+   "note": "Cancelling or rejecting a valid document is a request that the other side can decline. It goes `requested`, then `declined` or `final`.",
+   "why": "If the row turned `Cancelled` as soon as you asked, your books would be wrong whenever the other party said no. Only `final` changes the status."
+  },
+  {
+   "from": 82,
+   "to": 88,
+   "title": "Request",
+   "note": "The details of one such request: how far it got, when it was made, and when it takes effect if nobody declines.",
+   "go": "`time.Time` has a **zero value** (year 1), used here to mean unknown.",
+   "lines": {
+    "86": "A deadline: after this, silence means yes."
+   }
+  },
+  {
+   "from": 89,
+   "to": 98,
+   "title": "Item: the rules of a row",
+   "note": "These comments are a contract with your application. A stored body is sent again byte for byte. To retry a refused document you give the row a clean state. You may delete or cancel a row yourself only if it is pending, unclaimed and `Attempts` is zero.",
+   "why": "`Attempts` above zero means ETA may already hold the document. Deleting that row would leave a tax document at ETA that your system knows nothing about.",
+   "watch": "Without a `Claimer` the table cannot show that a running pass has the row, so also make sure none is running."
+  },
+  {
+   "from": 99,
+   "to": 108,
+   "title": "Item: the fields",
+   "note": "One row of your table. `ID` is yours. `UUID` (universally unique identifier), `LongID` and `SubmissionUUID` are the identifiers ETA gives back: the document, a longer reference for it, and the request that carried it.",
+   "lines": {
+    "101": "The finished document, nil until built.",
+    "102": "Sends that may have reached ETA.",
+    "103": "Do not try before this time."
+   }
+  },
+  {
+   "from": 109,
+   "to": 116,
+   "title": "Update: the writing rules",
+   "note": "`Update` is what the runner asks you to save. The comment says which fields to always write and which to write only when they carry something.",
+   "why": "A status check does not resend the body or UUID. Writing their empty values would erase them."
+  },
+  {
+   "from": 117,
+   "to": 125,
+   "title": "Update: the fields",
+   "note": "The new status, counters, problems, the body to store, identifiers, the cancellation and rejection details, and `At`, the time of the write.",
+   "watch": "`Body` must be stored byte for byte. Re-formatting the JSON would change the bytes that were signed or hashed.",
+   "lines": {
+    "122": "Only when true: write Cancellation and Rejection."
+   }
+  },
+  {
+   "from": 126,
+   "to": 133,
+   "title": "Update: the claim fields",
+   "note": "For a store that supports claims. With an `Owner`, write **only if** the row's claim is still that owner's. `ClaimUntil` says whether to keep the claim or release it.",
+   "why": "This check is what stops a slow process from overwriting a row that another process has since taken over. It has to happen inside the write itself, not as a separate read before it."
+  },
+  {
+   "from": 134,
+   "to": 138,
+   "title": "ErrClaimLost",
+   "note": "`Save` returns this, having written nothing, when the claim is no longer yours.",
+   "why": "The runner treats it as **someone else has this row now**, not as a broken database."
+  },
+  {
+   "from": 139,
+   "to": 146,
+   "title": "Claimer: sharing one table",
+   "note": "An optional ability of the store. It lets several processes work on one table by having each take rows before working on them. Polling needs no claim.",
+   "why": "Two processes reading the same pending row would both send it.",
+   "watch": "Claims expire by time, so all processes must use the same clock. In ordered (receipt) mode `Due` must still list rows claimed by others, or later receipts would slip past them."
+  },
+  {
+   "from": 147,
+   "to": 156,
+   "title": "Claim and Release",
+   "note": "`Claim` takes a pending row if nobody else holds a live claim, and returns it as it is now. `Release` gives it back and changes nothing else.",
+   "why": "**Atomically** means check and take happen as one step, like grabbing a numbered ticket. With two separate steps, two processes could both pass the check.",
+   "go": "A method with several results: the row, whether you got it, and an error. Not getting it is not an error."
+  },
+  {
+   "from": 157,
+   "to": 163,
+   "title": "Store: listing rows to send",
+   "note": "`Store` is your table. It is never called while a request to ETA is in flight. `Due` lists pending rows, oldest first.",
+   "why": "Not calling the store during requests means you never need a database connection or transaction held open across a slow network call. The test stores fail if it happens.",
+   "watch": "Ordered mode wants rows that are not yet due included, so the runner can see where to stop. Unordered mode should leave them out so they do not fill the limit."
+  },
+  {
+   "from": 164,
+   "to": 180,
+   "title": "Store: polling and saving",
+   "note": "`ToPoll` lists rows to ask ETA about. It must give every one of them a turn: leave out rows whose `NextAttempt` is in the future, and order the rest by when they were last saved, oldest first. You decide how long to keep watching a valid document. `Save` writes one update and must be durable (safely on disk) when it returns.",
+   "why": "The runner saves a send before making it. If the write could vanish in a crash, the next run would not know the document was sent.",
+   "watch": "Ordering by the last successful check looks natural and is wrong: a failed check is saved without `Checked`, so failing rows would stay at the front, fill the limit and keep newer rows waiting for good."
+  },
+  {
+   "from": 181,
+   "to": 190,
+   "title": "Result: the answer for one document",
+   "note": "What a transport reports for each submitted item.",
+   "watch": "`Accepted` false means refused for good, not try again later.",
+   "lines": {
+    "183": "The row's ID, so the runner can match it.",
+    "188": "Why it was refused."
+   }
+  },
+  {
+   "from": 191,
+   "to": 201,
+   "title": "State: what ETA says about a document",
+   "note": "Returned by a status check or a lookup. An empty `Status` means unknown, and the runner then keeps what it had."
+  },
+  {
+   "from": 202,
+   "to": 212,
+   "title": "Transport: talking to ETA",
+   "note": "One transport per kind of document; the `invoice` and `receipt` packages each provide one. `Submit` sends the stored bodies in one request. `Status` asks about an accepted one.",
+   "why": "Returning `*eta.APIError` when ETA answered lets the runner tell a wrong password from a dead network. Any other error is read as: maybe it arrived, maybe not.",
+   "lines": {
+    "208": "Rows left out of the results are retried later."
+   }
+  },
+  {
+   "from": 213,
+   "to": 220,
+   "title": "Lookuper: did it arrive?",
+   "note": "An optional ability: search ETA for a document that was maybe sent. The runner asks before resending, and before marking a row invalid after an earlier send.",
+   "why": "This is the safety net for lost answers. A transport without it is simply resent.",
+   "go": "Optional interfaces like this are detected at run time with a type assertion."
+  },
+  {
+   "from": 221,
+   "to": 232,
+   "title": "Limits and Limiter",
+   "note": "How big one request may be: number of documents, total bytes, and the bytes of the wrapper around them (the envelope). A transport can declare these.",
+   "lines": {
+    "225": "Commas between documents are counted separately by the runner."
+   }
+  },
+  {
+   "from": 233,
+   "to": 238,
+   "title": "Change",
+   "note": "One status move made during a pass, so your application can react to it.",
+   "go": "`From, To Status` declares two fields of the same type on one line."
+  },
+  {
+   "from": 239,
+   "to": 246,
+   "title": "Report",
+   "note": "The summary of one pass: what changed, how many documents went into requests, how many status answers came back, how many rows were put off and why.",
+   "watch": "`Sent` counts documents put into requests, so a batch that is split and resent counts them again. `Failures` is separate from the error `RunOnce` returns: ETA trouble goes here."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "A row is Pending with Attempts 1. May your application simply delete it?",
+   "options": [
+    "Yes, pending means never sent",
+    "No, ETA may already hold the document",
+    "Yes, if it has no UUID",
+    "Only if NextAttempt is in the future"
+   ],
+   "answer": 1,
+   "why": "`Attempts` counts sends that may have reached ETA. A missing answer does not mean a missing document."
+  },
+  {
+   "q": "Which lookup answer makes the runner send a document again?",
+   "options": [
+    "Any error",
+    "A timeout",
+    "ErrNotFound",
+    "An HTTP 404 status"
+   ],
+   "answer": 2,
+   "why": "Only `ErrNotFound` states that ETA does not have it. Everything else leaves the question open."
+  },
+  {
+   "q": "A signing token is unplugged. What should Prepare return?",
+   "options": [
+    "eta.FieldErrors",
+    "The error wrapped in queue.Hold",
+    "An empty body and no error",
+    "queue.ErrNotFound"
+   ],
+   "answer": 1,
+   "why": "The problem concerns every row, so it must not make any row invalid and should not be retried row after row."
+  }
+ ],
+ "try": "Print the package documentation and the Store interface: `go doc ./queue Store`"
+}

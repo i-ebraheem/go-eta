@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:">
+<title>go-eta, station by station</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='white' stroke='%232a6eec' stroke-width='7'/%3E%3C/svg%3E">
+<script>try{var t=localStorage.getItem('go-eta-guide:theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+/*FONTS*/
+/*STYLE*/
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="#/" aria-label="go-eta guide, map"><span class="roundel" aria-hidden="true"></span><b>go-eta</b><span class="brand-sub">line guide</span></a>
+  <nav aria-label="Sections">
+    <a href="#/" data-nav="home">Map</a>
+    <a href="#/learn" data-nav="learn">Learn</a>
+    <a href="#/read" data-nav="read">Read</a>
+    <a href="#/glossary" data-nav="glossary">Glossary</a>
+  </nav>
+  <div class="tools">
+    <button type="button" class="tool" id="searchBtn" aria-label="Search (press /)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2.4"/></svg><span>Search</span><kbd>/</kbd></button>
+    <button type="button" class="tool" id="themeBtn"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/></svg><span id="themeName">Auto</span></button>
+    <button type="button" class="tool" id="helpBtn" aria-label="Keyboard shortcuts">?</button>
+  </div>
+</header>
+<main id="main" tabindex="-1"></main>
+<div id="chapterStore" hidden></div>
+<div id="tip" role="tooltip" hidden></div>
+<div id="pop" role="dialog" aria-label="Definition" hidden></div>
+<dialog id="help" aria-labelledby="helpTitle">
+  <h2 id="helpTitle">Keyboard shortcuts</h2>
+  <dl class="kv">
+    <dt><kbd>/</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Search everything</dd>
+    <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous segment in the reader</dd>
+    <dt><kbd>m</kbd></dt><dd>Mark the current segment as understood</dd>
+    <dt><kbd>n</kbd> <kbd>p</kbd></dt><dd>Next or previous station or chapter</dd>
+    <dt><kbd>h</kbd></dt><dd>Back to the map</dd>
+    <dt><kbd>t</kbd></dt><dd>Switch theme: auto, light, dark</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close popovers and dialogs</dd>
+    <dt><kbd>?</kbd></dt><dd>This help</dd>
+  </dl>
+  <form method="dialog"><button class="btn">Close</button></form>
+</dialog>
+<dialog id="resetDlg" aria-labelledby="resetTitle">
+  <h2 id="resetTitle">Reset all progress?</h2>
+  <p>This forgets visited stations, understood segments, chapters read and quiz answers in this browser. It cannot be undone.</p>
+  <form method="dialog" class="row"><button class="btn ghost" value="no">Keep my progress</button><button class="btn" value="yes" id="resetYes">Reset</button></form>
+</dialog>
+<script type="application/json" id="guide-data">/*DATA*/</script>
+<script>
+/*APP*/
+</script>
+</body>
+</html>

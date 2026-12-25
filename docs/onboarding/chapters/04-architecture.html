@@ -1,0 +1,152 @@
+<!-- {"id":"architecture","title":"The package map","minutes":10,"line":"ref"} -->
+<section class="chapter" id="ch-architecture" data-line="ref">
+<h1>The package map</h1>
+<p class="lede">Fourteen packages, and the arrows between them all point the same way: down towards the core. Choose a station to see what it needs and who needs it.</p>
+<p>A <button type="button" class="term" data-term="package">package</button> <b>imports</b> another when it uses its code. The arrows come from the Go tool (<code>go list</code>), counting the shipped code only, not the tests. The whole set is one <button type="button" class="term" data-term="module">module</button>.</p>
+
+<div class="map">
+<figure class="diagram">
+<svg viewBox="0 0 360 500" role="group" aria-label="Package import map. Each box is a button."></svg>
+<figcaption><span class="key use"></span> imports <span class="key by"></span> is imported by</figcaption>
+</figure>
+<div class="panel info" aria-live="polite"><p>Choose a package in the map.</p></div>
+</div>
+
+<h2>What the shape tells you</h2>
+<ul>
+<li><b>The root package imports no other go-eta package.</b> Money, canonical text, errors and the HTTP client can be understood first, alone.</li>
+<li><b>A receipt-only program stays small.</b> <code>receipt</code> never reaches <code>cades</code> or <code>signer</code>, so no certificate or PKCS#12 code is linked. A test guards this: <a class="src" href="#/read/deps_test.go?L=12">deps_test.go:12</a>.</li>
+<li><b><code>queue</code> knows nothing about documents.</b> It imports only the core. <code>invoice</code> and <code>receipt</code> import it and plug themselves in.</li>
+<li><b>Two stations stand apart.</b> <code>codes/lists</code> is embedded data. <code>eta-init</code> writes files that <em>will</em> import go-eta, but the command itself does not.</li>
+</ul>
+<p>Each package also has a <code>CLAUDE.md</code> file in its folder: a short statement of its contract, written for coding agents and just as readable by you. The guide does not reproduce these files.</p>
+<h3>Check it yourself</h3>
+<pre class="code" tabindex="0"><code>go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./... | grep go-eta
+go list -deps ./receipt ./queue | grep go-eta</code></pre>
+<p><code>internal/</code> is a special folder name in Go: only code inside this module may import what is in it.</p>
+</section>
+<style>
+#ch-architecture a.src{font:600 .84em var(--font-mono);overflow-wrap:anywhere;text-decoration-color:var(--line,var(--focus))}
+#ch-architecture figure.snip{margin:0 0 1.2em;min-width:0}
+#ch-architecture figure.snip figcaption{margin:0 0 4px;color:var(--ink-2)}
+#ch-architecture figure.snip pre{margin:0;border-left:5px solid var(--line,var(--l-core))}
+#ch-architecture .diagram svg{width:100%;overflow:visible}
+#ch-architecture .diagram svg text{fill:var(--ink)}
+#ch-architecture .diagram svg .dim{fill:var(--ink-2)}
+#ch-architecture .diagram svg .mono{font-family:var(--font-mono)}
+#ch-architecture .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ch-architecture .row.tight{margin:0}
+#ch-architecture .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
+#ch-architecture .note{font-size:.9rem;color:var(--ink-2)}
+#ch-architecture .out{font-family:var(--font-mono);font-size:.85rem;overflow-wrap:anywhere}
+#ch-architecture details{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);padding:10px 16px;margin:0 0 10px}
+#ch-architecture summary{cursor:pointer;font-weight:750;min-height:28px}
+#ch-architecture details[open]>summary{margin-bottom:10px}
+
+#ch-architecture .map{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start;margin-bottom:1em}
+#ch-architecture .map>*{margin:0}
+#ch-architecture .diagram{padding:10px}
+#ch-architecture .diagram svg{max-width:480px}
+#ch-architecture svg .edge{fill:none;stroke:var(--rule);stroke-width:2.5}
+#ch-architecture svg .edge.use{stroke:var(--l-core);stroke-width:5}
+#ch-architecture svg .edge.by{stroke:var(--l-invoice);stroke-width:5;stroke-dasharray:9 5}
+#ch-architecture svg .node{cursor:pointer}
+#ch-architecture svg .node rect{fill:var(--surface);stroke:var(--line);stroke-width:4}
+#ch-architecture svg .node text{font:700 12.5px var(--font-mono)}
+#ch-architecture svg .node.on rect{fill:var(--ink);stroke:var(--ink)}
+#ch-architecture svg .node.on text{fill:var(--surface)}
+#ch-architecture svg .node.off{opacity:.45}
+#ch-architecture svg .node:focus-visible rect{stroke:var(--focus);stroke-width:6}
+#ch-architecture svg .node:focus{outline:none}
+#ch-architecture .key{display:inline-block;width:26px;height:0;border-top:5px solid var(--l-core);vertical-align:middle;margin:0 4px 0 10px}
+#ch-architecture .key.by{border-top:5px dashed var(--l-invoice)}
+#ch-architecture .info h3{margin:0 0 6px;font-family:var(--font-mono);font-size:1.05rem}
+#ch-architecture .info ul{padding-left:1.1em}
+#ch-architecture .info li{margin:0}
+#ch-architecture .pkg{font:700 .78rem var(--font-mono);border:2px solid var(--rule);background:var(--surface);border-radius:999px;padding:3px 10px;cursor:pointer;margin:0 4px 4px 0;min-height:30px}
+</style>
+<script>
+(()=>{
+const ID = 'architecture';
+let ac = null, root = null;
+const timers = new Set();
+const $ = s => root.querySelector(s), $$ = s => [...root.querySelectorAll(s)];
+const on = (node, type, fn) => node.addEventListener(type, fn, { signal: ac.signal });
+const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
+const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* press(group, button) marks one button of a group as chosen. */
+const press = (group, b) => group.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+(window.GuideChapters ||= {})[ID] = {
+  mount(el) {
+    this.unmount();
+    root = el.id === 'ch-' + ID ? el : el.querySelector('#ch-' + ID) || el;
+    ac = new AbortController();
+    init();
+  },
+  unmount() { stopTimers(); ac?.abort(); ac = null; },
+};
+
+/* name: [x, y, line, job, go-eta imports, outside imports, files with line counts, chapter] */
+const P = {
+  'etatest': [296, 30, 'tools', 'A fake ETA server for tests. It checks signatures and receipt uuids.', ['eta', 'cades'], ['software.sslmate.com/src/go-pkcs12'], [['cert.go', 45], ['fake.go', 363], ['receipts.go', 192]], 'testing'],
+  'invoice': [96, 92, 'invoice', 'Build, sign and submit e-invoices, and adapt them to the queue.', ['eta', 'cades', 'internal/taxcalc', 'queue', 'signer'], [], [['api.go', 314], ['build.go', 499], ['document.go', 171], ['sign.go', 82], ['transport.go', 329]], 'invoice-journey'],
+  'receipt': [262, 92, 'receipt', 'Build, identify and submit e-receipts, and adapt them to the queue.', ['eta', 'internal/taxcalc', 'queue'], [], [['api.go', 294], ['build.go', 572], ['document.go', 229], ['transport.go', 229], ['uuid.go', 49]], 'receipts'],
+  'cades': [48, 184, 'invoice', 'Build and verify the CAdES-BES signature.', ['signer'], [], [['cades.go', 349]], 'signing'],
+  'queue': [168, 184, 'queue', 'Send stored rows and follow their status, surviving lost answers.', ['eta'], [], [['queue.go', 246], ['runner.go', 893]], 'queue'],
+  'internal/taxcalc': [294, 184, 'receipt', 'The tax arithmetic of one line, shared by invoices and receipts.', ['eta'], [], [['taxcalc.go', 183]], 'invoice-journey'],
+  'signer': [48, 262, 'invoice', 'The private key: a .pfx file, or a token through the Windows certificate store.', [], ['software.sslmate.com/src/go-pkcs12', 'golang.org/x/sys (Windows only)'], [['pkcs12.go', 36], ['select.go', 35], ['signer.go', 224], ['token.go', 131], ['winstore_other.go', 14], ['winstore_windows.go', 288]], 'signing'],
+  'codes': [44, 340, 'ref', 'Register, reuse and search EGS and GS1 item codes.', ['eta'], [], [['api.go', 708], ['codes.go', 116]], 'eta-world'],
+  'doctypes': [132, 340, 'ref', 'ETA\'s document types, their JSON schemas and time limits.', ['eta'], [], [['doctypes.go', 180]], 'eta-world'],
+  'taxrules': [226, 340, 'ref', 'Dated VAT codings the application picks by class of supply.', ['eta'], [], [['taxrules.go', 224]], 'eta-world'],
+  'messages': [316, 340, 'ref', 'Arabic and English text for error codes and signature codes.', ['eta'], [], [['messages.go', 142], ['signature.go', 92]], 'eta-world'],
+  'eta': [180, 428, 'core', 'The root package: Amount, Serialize, the authenticated Client, errors.', [], [], [['amount.go', 282], ['client.go', 642], ['errors.go', 123], ['serialize.go', 121]], 'money'],
+  'codes/lists': [66, 482, 'ref', 'The static code lists of the SDK, embedded as JSON.', [], [], [['lists.go', 156]], 'eta-world'],
+  'cmd/eta-init': [286, 482, 'tools', 'A command that writes the optional-ETA seam into an application.', [], [], [['main.go', 230]], 'optional'],
+};
+const LABEL = { 'internal/taxcalc': 'taxcalc', eta: 'go-eta (eta)', 'codes/lists': 'codes/lists', 'cmd/eta-init': 'eta-init' };
+const EDGES = Object.entries(P).flatMap(([from, p]) => p[4].map(to => [from, to]));
+function init() {
+  const svg = $('.map svg'), info = $('.info');
+  const label = n => LABEL[n] || n;
+  const path = ([a, b]) => {
+    const [x1, y1] = P[a], [x2, y2] = P[b], h = Math.max(36, (y2 - y1) / 2);
+    return `M${x1} ${y1 + 14}C${x1} ${y1 + 14 + h} ${x2} ${y2 - 14 - h} ${x2} ${y2 - 14}`;
+  };
+  svg.innerHTML = EDGES.map(e => `<path class="edge" data-a="${e[0]}" data-b="${e[1]}" d="${path(e)}"/>`).join('') +
+    Object.entries(P).map(([n, p]) => {
+      const w = Math.max(64, label(n).length * 7.6 + 14);
+      return `<g class="node" tabindex="0" role="button" aria-pressed="false" aria-label="${n}" data-n="${n}" data-line="${p[2]}"><rect x="${p[0] - w / 2}" y="${p[1] - 15}" width="${w}" height="30" rx="15"/><text x="${p[0]}" y="${p[1] + 4.5}" text-anchor="middle">${label(n)}</text></g>`;
+    }).join('');
+  const nodes = $$('svg .node'), edges = $$('svg .edge');
+  const chips = list => list.length ? list.map(n => `<button type="button" class="pkg" data-jump="${n}">${n}</button>`).join('') : '<span class="note">none from go-eta</span>';
+  const pick = n => {
+    const [, , line, job, uses, outside, files, chapter] = P[n];
+    const by = EDGES.filter(e => e[1] === n).map(e => e[0]);
+    const near = new Set([n, ...uses, ...by]);
+    nodes.forEach(g => {
+      g.classList.toggle('on', g.dataset.n === n);
+      g.classList.toggle('off', !near.has(g.dataset.n));
+      g.setAttribute('aria-pressed', String(g.dataset.n === n));
+    });
+    edges.forEach(e => {
+      e.setAttribute('class', 'edge' + (e.dataset.a === n ? ' use' : e.dataset.b === n ? ' by' : ''));
+      if (e.dataset.a === n || e.dataset.b === n) e.parentNode.insertBefore(e, nodes[0].parentNode.querySelector('.node'));
+    });
+    const dir = n === 'eta' ? '' : n + '/';
+    info.innerHTML = `<h3>${n === 'eta' ? 'go-eta (package eta)' : n}</h3><p><span class="tag" data-line="${line}">${line} line</span></p><p>${job}</p>` +
+      `<p><b>Imports</b><br>${chips(uses)}${outside.length ? '<br><span class="note">outside the module: ' + outside.join(', ') + '</span>' : ''}</p>` +
+      `<p><b>Imported by</b><br>${chips(by)}</p><p><b>Files</b> (lines of code and comments)</p><ul>` +
+      files.map(([f, k]) => `<li><a class="src" href="#/read/${dir}${f}?L=1">${dir}${f}</a> <span class="note">${k}</span></li>`).join('') +
+      `</ul><p><a href="#/learn/${chapter}">Chapter about it</a></p>`;
+  };
+  nodes.forEach(g => {
+    on(g, 'click', () => pick(g.dataset.n));
+    on(g, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(g.dataset.n); } });
+  });
+  on(info, 'click', e => { const b = e.target.closest('[data-jump]'); if (b) pick(b.dataset.jump); });
+  pick('invoice');
+}
+})();
+</script>

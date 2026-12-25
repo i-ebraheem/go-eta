@@ -1,0 +1,13 @@
+{
+"path": "testdata/one-doc-serialized.txt",
+"title": "The expected canonical text",
+"summary": "The published canonical form of `one-doc.json`: one very long line that `Serialize` must reproduce exactly.",
+"before": ["**Canonical** means the single agreed way of writing a document, so fingerprints match."],
+"segments": [
+ {"from": 1, "to": 1, "title": "One line, no newline",
+  "note": "Names in capitals and values as written, all in double quotes, with no braces, colons or commas. It starts `\"ISSUER\"\"ADDRESS\"\"BRANCHID\"\"1\"`, which you can match by eye with the top of `one-doc.json`. In the later part, watch `\"TAXTOTALS\"` come back before every item of that array.",
+  "watch": "Do not open and save this file with an editor that adds a final newline: the test compares every byte and would fail."}
+],
+"quiz": [],
+"try": "Run the comparison: `go test -run TestSerializeMatchesSDKSample -v .`"
+}

@@ -1,0 +1,180 @@
+{
+ "path": "cmd/eta-init/templates/port.go.tmpl",
+ "title": "The port: what your application is allowed to see",
+ "summary": "The template for `port.go`, the only generated file compiled in every build. It declares your application's own words for ETA work (`Config`, `Service`, `Report`, `Sale`) so that no go-eta type ever leaks into the rest of the program. It also holds the do-nothing service.",
+ "before": [
+  "`eta-init` fills this template with three facts: the package name, whether you issue invoices and whether you issue receipts.",
+  "An **e-invoice** goes from a business to a business and is digitally signed; an **e-receipt** goes from a shop to a consumer and is not signed."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 8,
+   "title": "Templates from zero, and the file's promise",
+   "note": "You are reading a **template**: a recipe for a Go file. Most of it is copied letter for letter. Anything between `{{` and `}}` is an instruction to the template engine and does not appear in the result.\n\nThe simplest instruction is a blank: `{{.Package}}` on line 1. The dot is the data the generator passed in, `.Package` one field of it. With `-dir internal/taxauthority` it becomes `taxauthority`.\n\nThe rest is the comment your application's developers will read. A **port** is a narrow boundary: the rest of the program talks to what is declared here and nothing behind it.",
+   "why": "Migrations (scripts that change the database layout) and ETA columns stay outside the build tag so that one database works with both kinds of build."
+  },
+  {
+   "from": 9,
+   "to": 18,
+   "title": "The first condition",
+   "note": "`{{- if .Invoice}}` ... `{{- else}}` ... `{{- end}}` keeps one of two blocks. With invoices, the comment explains that signing needs a certificate, either a `.pfx` file (a password protected bundle of key and certificate) or one in the Windows certificate store. Without invoices it says no signer is needed.\n\nThe `-` inside `{{-` means \"also remove the spaces and line break before me\", so the instruction lines leave no empty lines behind.",
+   "lines": {
+    "12": "A condition can also sit inside a line: the extra sentence appears only when you generate both.",
+    "17": "After filling, this is an ordinary `package` line."
+   }
+  },
+  {
+   "from": 19,
+   "to": 29,
+   "title": "Standard library only, and the off error",
+   "note": "Look at what is **not** here: no go-eta import. That is the whole trick of the seam. This file is compiled even with `-tags noeta`, so it may only use things that are always available.\n\n`time` is needed only for the receipt's issue time, so it is inside a condition: Go refuses to compile an unused import.\n\n`ErrDisabled` is what you get when you ask for something that needs ETA while it is off.",
+   "go": "`var Name = errors.New(...)` creates one shared error value that callers can recognise with `errors.Is`."
+  },
+  {
+   "from": 30,
+   "to": 46,
+   "title": "Deps and Config",
+   "note": "`Deps` (dependencies) starts empty: you add your database handle so the store can reach your tables. `Config` is one customer's ETA settings.\n\n`Enabled` is false unless someone sets it, which makes ETA off by default. `Environment` chooses between ETA's test system (**preprod**, short for pre-production) and the live one.",
+   "watch": "Do not put go-eta types in `Deps`. This file is built either way, so that would break the noeta build.",
+   "go": "A Go value that was never set holds its **zero value**: `false` for a bool, `\"\"` for a string. `type X struct{}` is a struct with no fields yet."
+  },
+  {
+   "from": 47,
+   "to": 50,
+   "title": "Endpoints for tests",
+   "note": "The three base web addresses: identity (where you log in), API (where documents go) and portal (the public page a receipt's QR code points to). Leave them empty in real use.",
+   "why": "The application gets its own `Endpoints` type, not go-eta's, so that this file stays free of go-eta. `eta_on.go` converts one into the other."
+  },
+  {
+   "from": 51,
+   "to": 68,
+   "title": "Invoice settings",
+   "note": "Only for invoices. The client ID and secret are the login ETA gives a registered taxpayer. The rest chooses the **signer**, the thing holding the private key that signs documents: a PKCS#12 file (`.pfx`) or a certificate in the Windows store, usually backed by a USB **token**.\n\nThe PIN comment is important. A token locks itself after a few wrong PINs.",
+   "why": "`SHA256WithRSA` only changes the name the signature gives its algorithm. It exists because ETA's signed sample uses one name and you may need the other. Nothing here has been tried against the real ETA.",
+   "watch": "If you store the PIN and it is wrong, every restart of your program spends one more try. Clear a stored PIN after a report says `pin` or `pin_blocked`."
+  },
+  {
+   "from": 69,
+   "to": 80,
+   "title": "Names for signer problems",
+   "note": "These short texts appear in `Report.Signer`, so your interface can tell the user what to do: fix the PIN, unlock the token, plug it in, try again or renew the certificate.",
+   "why": "They are plain strings defined here so that your code never has to import go-eta's `signer` package to recognise them.",
+   "go": "`const ( ... )` declares a group of constants."
+  },
+  {
+   "from": 81,
+   "to": 92,
+   "title": "Receipt settings",
+   "note": "Only for receipts. A receipt login belongs to one **POS** (point of sale, such as a till), identified by its serial number and operating system version.",
+   "lines": {
+    "88": "Closes the struct. The two optional fields above it may stay empty."
+   }
+  },
+  {
+   "from": 93,
+   "to": 99,
+   "title": "Service: the port itself",
+   "note": "An **interface** lists methods; any type that has all of them counts as one. The real service and the disabled one both qualify, so your code does not care which it holds. A **pass** means: send what is waiting, then ask ETA about what was sent. You run passes on your own schedule.",
+   "why": "Reusing one service keeps its access token (the temporary login ticket) and prevents two passes over the same rows at once. There is no method to queue a document: you insert the row yourself, in the same database transaction (an all or nothing group of writes) as the sale.",
+   "go": "`context.Context` carries a cancel signal and deadline into a slow operation."
+  },
+  {
+   "from": 100,
+   "to": 111,
+   "title": "Receipt methods and Close",
+   "note": "With receipts you also get `IssueReceipt` and `RunReceipts`. `Close` is always there, to release the signer.",
+   "lines": {
+    "103": "Building a receipt needs no network, so a shop can sell while ETA is unreachable.",
+    "108": "Call it when you replace the settings or shut down, never during a pass."
+   }
+  },
+  {
+   "from": 112,
+   "to": 124,
+   "title": "Report and Change",
+   "note": "What one pass did: how many documents were sent, how many status answers arrived, how many rows were put off, which rows changed status, and the failure messages as text.",
+   "go": "`[]Change` is a slice (a growable list) of `Change` values. Failures are stored as `string`, so no go-eta error type appears here."
+  },
+  {
+   "from": 125,
+   "to": 130,
+   "title": "Validation problems",
+   "note": "When a document is wrong you get every problem found, each with the field, a stable code you can translate, and a message. `ValidationError` is the list of them.",
+   "lines": {
+    "129": "A named list type, so it can have methods."
+   }
+  },
+  {
+   "from": 131,
+   "to": 140,
+   "title": "Making the list an error",
+   "note": "The method joins all problems into one line, `field: message` separated by semicolons.",
+   "go": "A type becomes an `error` by having a method `Error() string`. `(e ValidationError)` before the name is the **receiver**: the value the method is called on. `make([]string, len(e))` creates a list of that length.",
+   "lines": {
+    "137": "`strings.Join` puts the separator between the parts.",
+    "139": "The receipt-only types start here."
+   }
+  },
+  {
+   "from": 141,
+   "to": 156,
+   "title": "Sale: the receipt's raw material",
+   "note": "Only for receipts. Numbers are text such as `\"11.40\"`.\n\n`PreviousUUID` links receipts in a chain: each one names the identity of the one before it from the same point of sale.",
+   "why": "Text numbers avoid binary floating point, which cannot hold most decimal fractions exactly.",
+   "watch": "Read the previous uuid and store the new one in the same transaction, or two sales can claim the same predecessor.",
+   "lines": {
+    "153": "ETA wants the buyer identified from 25,000 EGP (Egyptian pounds) by default."
+   }
+  },
+  {
+   "from": 157,
+   "to": 169,
+   "title": "Seller and line",
+   "note": "`Seller` is the taxpayer and the till: `RIN` is the tax registration number. `SaleLine` is one product on the receipt. `UnitPrice` already includes VAT (value added tax), which is how shop prices are usually shown.",
+   "lines": {
+    "167": "Which VAT subtype applies and its percentage, for example `V009` and `14`."
+   }
+  },
+  {
+   "from": 170,
+   "to": 178,
+   "title": "The issued receipt",
+   "note": "`UUID` is the receipt's identity, computed from its content. `Body` is the exact JSON to store and later send. `QR` is the text to print as a QR code and `Total` the amount.",
+   "why": "The bytes you store must be the bytes that are sent. Rewriting `Body`, even only its layout, is not allowed.",
+   "go": "`[]byte` is raw bytes."
+  },
+  {
+   "from": 179,
+   "to": 184,
+   "title": "The disabled service",
+   "note": "One small type serves two cases: a build without ETA, and a customer who has ETA switched off.",
+   "go": "`struct{}` holds no data. A receiver without a name, `(disabled)`, is used when the value itself is never read.",
+   "lines": {
+    "183": "Nothing is ever sent.",
+    "184": "Nothing to release."
+   }
+  },
+  {
+   "from": 185,
+   "to": 193,
+   "title": "Doing nothing, politely",
+   "note": "Passes return an empty report and no error, so your scheduled job can keep calling them. Issuing a receipt returns `ErrDisabled`, because there is no receipt to give.",
+   "why": "Your code needs no `if ETA is on` branches around every call."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why does `port.go` declare its own `Endpoints`, `Report` and `FieldError` types when go-eta has similar ones?",
+   "options": [
+    "Go does not allow imports in interfaces",
+    "So this file, which every build compiles, does not import go-eta",
+    "To make the program faster",
+    "Because templates cannot write import paths"
+   ],
+   "answer": 1,
+   "why": "If `port.go` imported go-eta, a noeta build would have to compile it too."
+  }
+ ],
+ "try": "Compare what the conditions produce (from the repository root): `d=$(mktemp -d) && printf 'module example.com/app\\n\\ngo 1.26.0\\n' > $d/go.mod && go build -o $d/eta-init ./cmd/eta-init && (cd $d && ./eta-init -kind invoice -dir inv/tax >/dev/null && ./eta-init -kind receipt -dir rec/tax >/dev/null; diff inv/tax/port.go rec/tax/port.go | head -40)`"
+}

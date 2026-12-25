@@ -1,0 +1,205 @@
+{
+ "path": "etatest/receipts.go",
+ "title": "The fake's receipt counter",
+ "summary": "The e-receipt half of the fake ETA: accepting submissions, looking receipts up and listing them. Unlike invoices, receipts are not signed; the fake checks each one's uuid instead.",
+ "before": [
+  "A receipt's **uuid** is its identity: a SHA-256 fingerprint of its own content.",
+  "`fake.go` holds the server, the login and the shared helpers used here."
+ ],
+ "segments": [
+  {
+   "from": 1,
+   "to": 15,
+   "title": "Imports",
+   "note": "`crypto/sha256` computes the fingerprint and `encoding/hex` writes it as letters and digits. `eta` supplies the serialization."
+  },
+  {
+   "from": 16,
+   "to": 21,
+   "title": "What is stored about a receipt",
+   "note": "The uuid, the shop's receipt number, the submission it came in, its issue time, its total and the original bytes.",
+   "go": "`json.Number` keeps a number as its exact text, avoiding rounding. `json.RawMessage` keeps the original JSON bytes."
+  },
+  {
+   "from": 22,
+   "to": 30,
+   "title": "The receipt entrance",
+   "note": "Returns true when the request was one of the receipt addresses. With `Unindexed` set, anything that reads under `/receipts/` answers 404, as if not indexed yet.",
+   "go": "`(s *Server)` is the method's **receiver**, the server it works on. `w` writes the answer and `r` is the request.",
+   "lines": {
+    "24": "The caller already holds the lock, so this code must not take it again."
+   }
+  },
+  {
+   "from": 31,
+   "to": 35,
+   "title": "Submit and search",
+   "note": "Routes by method and address: POST submits, search and recent list all receipts.",
+   "lines": {
+    "34": "Two addresses, one handler."
+   }
+  },
+  {
+   "from": 36,
+   "to": 48,
+   "title": "One submission's receipts",
+   "note": "A submission's details list only the receipts that came in it, or 404 for an unknown one.",
+   "go": "`var in []*receipt` starts as `nil`, an empty list, so `in == nil` means nothing matched.",
+   "lines": {
+    "37": "Cuts the fixed beginning and the optional `/details` ending to leave the submission ID."
+   }
+  },
+  {
+   "from": 49,
+   "to": 58,
+   "title": "One receipt: find it",
+   "note": "The address is `/receipts/{uuid}/details` or `/receipts/{uuid}/raw`. An unknown uuid gives 404.",
+   "go": "`strings.Cut` returns the part before `/`, the part after, and whether there was one (ignored with `_`)."
+  },
+  {
+   "from": 59,
+   "to": 67,
+   "title": "One receipt: answer",
+   "note": "`details` returns a summary and `raw` the receipt as it was submitted. Anything that is not a receipt address returns false, and `fake.go` carries on.",
+   "lines": {
+    "63": "Not ours."
+   }
+  },
+  {
+   "from": 68,
+   "to": 75,
+   "title": "Find by uuid",
+   "note": "Looks through the accepted receipts, ignoring upper or lower case. `nil` means not found.",
+   "lines": {
+    "70": "`EqualFold` compares without regard to case."
+   }
+  },
+  {
+   "from": 76,
+   "to": 82,
+   "title": "Summarise",
+   "note": "The short description used in lists and details, including the current status from the same table invoices use.",
+   "lines": {
+    "78": "The long ID is made up: `LONG` plus the uuid."
+   }
+  },
+  {
+   "from": 83,
+   "to": 94,
+   "title": "Filtering a list",
+   "note": "Optional query parameters narrow by uuid or receipt number.",
+   "go": "`[]any{}` is an empty list, not `nil`, so it becomes `[]` in JSON rather than `null`."
+  },
+  {
+   "from": 95,
+   "to": 104,
+   "title": "Errors for invalid receipts",
+   "note": "An invalid receipt is counted, and when listing a submission it gets a sample error with English and Arabic texts and the path of the bad field.",
+   "why": "So tests can check that both languages and the field path survive the trip through the client."
+  },
+  {
+   "from": 105,
+   "to": 113,
+   "title": "Paging",
+   "note": "The requested page is cut out (10 per page unless asked otherwise), with totals.",
+   "go": "`min` and `max` keep the slice positions inside the list.",
+   "lines": {
+    "113": "Dividing after adding `size-1` rounds the page count up."
+   }
+  },
+  {
+   "from": 114,
+   "to": 123,
+   "title": "Submission totals",
+   "note": "For a submission it adds an overall status, invalid if any receipt in it is, and the counts.",
+   "lines": {
+    "121": "Status 200 with the whole answer."
+   }
+  },
+  {
+   "from": 124,
+   "to": 135,
+   "title": "Recompute the uuid",
+   "note": "A uuid cannot be part of the text it is computed from. So the fake blanks the header's `uuid` in the received bytes, serializes, and takes the SHA-256.",
+   "why": "If the client's uuid does not match the content, the receipt is refused, just as the model says ETA would.",
+   "watch": "It edits the bytes by simple text replacement, so it expects the compact form `\"uuid\":\"...\"` with no spaces.",
+   "go": "`sha256.Sum256` returns 32 bytes; `sum[:]` views the fixed array as a slice for `hex`."
+  },
+  {
+   "from": 136,
+   "to": 147,
+   "title": "Read the submission",
+   "note": "Reads the request, checks it holds a list of receipts, and refuses an identical repeat (the same duplicate rule as invoices).",
+   "lines": {
+    "142": "400 means the request itself is wrong."
+   }
+  },
+  {
+   "from": 148,
+   "to": 156,
+   "title": "Prepare the answer and loop",
+   "note": "The raw body is recorded, the submission gets a numbered ID, and each receipt is examined. A generic copy `m` goes into `Submissions` for tests to inspect."
+  },
+  {
+   "from": 157,
+   "to": 165,
+   "title": "Read the header",
+   "note": "Only the few fields needed are decoded: the uuid, receipt number, issue time and total.",
+   "go": "A struct inside a struct mirrors nested JSON."
+  },
+  {
+   "from": 166,
+   "to": 171,
+   "title": "Define a refusal",
+   "note": "`refuse` adds a rejection in the nested error shape the fake uses.",
+   "go": "`refuse` is a **closure**: it sees `h`, the current receipt's header."
+  },
+  {
+   "from": 172,
+   "to": 177,
+   "title": "Check the uuid",
+   "note": "The uuid is recomputed. A receipt is refused first if the test asked for it, then if the uuid does not match.",
+   "go": "`switch msg, bad := s.Reject[...]; {` first looks up the table, then picks a case. `bad` is true if the number is in it."
+  },
+  {
+   "from": 178,
+   "to": 186,
+   "title": "Duplicate, or accept",
+   "note": "An already accepted uuid is refused. Otherwise the receipt is stored and listed as accepted.",
+   "lines": {
+    "182": "`bytes.Clone` keeps its own copy of the received bytes."
+   }
+  },
+  {
+   "from": 187,
+   "to": 192,
+   "title": "Maybe lose the answer",
+   "note": "As for invoices: `LoseResponse` drops the connection after storing. Otherwise the reply is 202 with the accepted and rejected lists."
+  }
+ ],
+ "quiz": [
+  {
+   "q": "Why does the fake blank the header's uuid before hashing?",
+   "options": [
+    "To hide it from logs",
+    "Because the uuid was computed over the receipt with that field empty",
+    "Because ETA assigns receipt uuids",
+    "To make the bytes shorter"
+   ],
+   "answer": 1,
+   "why": "A value cannot contain its own fingerprint, so both sides hash with the field empty."
+  },
+  {
+   "q": "The same receipt uuid arrives in a second, different submission. What happens?",
+   "options": [
+    "It replaces the first",
+    "The whole request gets 422",
+    "That receipt is rejected as `DuplicateUUID`",
+    "It is accepted twice"
+   ],
+   "answer": 2,
+   "why": "422 is only for an identical body; a known uuid inside a new body is refused individually."
+  }
+ ],
+ "try": "Run the receipt scenarios: `go test ./etatest -run 'TestEndToEnd/receipt' -v`"
+}
